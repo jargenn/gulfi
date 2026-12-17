@@ -1,6 +1,13 @@
 [workspace]
 members = [
-    "crates/*", "xtask",
+ "xtask",
+ "gulfi",
+ "gulfi_cli",
+ "gulfi_ingest",
+ "gulfi_openai",
+ "gulfi_query",
+ "gulfi_server",
+ "gulfi_types"
 ]
 resolver = "2"
 

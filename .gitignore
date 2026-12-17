@@ -5,6 +5,10 @@ perf*
 .env
 gulfi.db
 /configuration
+/.envrc
+/.direnv
+/.cargo
+!/.cargo/config.toml
 /datasources
 meta.json
 /release
