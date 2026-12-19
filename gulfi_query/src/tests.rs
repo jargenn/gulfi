@@ -47,12 +47,12 @@ fn only_with_filters() {
                     constraints: Some(
                         {
                             "ciudad": [
-                                Exact(
+                                Contains(
                                     "Corrientes",
                                 ),
                             ],
                             "provincia": [
-                                Exact(
+                                Contains(
                                     "Mendoza",
                                 ),
                             ],
@@ -101,7 +101,7 @@ fn with_all_constraints() {
                     constraints: Some(
                         {
                             "ciudad": [
-                                Exact(
+                                Contains(
                                     "Corrientes",
                                 ),
                             ],
@@ -114,7 +114,7 @@ fn with_all_constraints() {
                                 ),
                             ],
                             "provincia": [
-                                Exact(
+                                Contains(
                                     "Mendoza",
                                 ),
                             ],
@@ -224,6 +224,69 @@ fn fails_with_invalid_token() {
     );
 }
 
+#[test]
+fn parses_new_operators_and_quoted_commas() {
+    check(
+        r#"query: "rust, sqlite", city = Cordoba, status != archived, age >= 25, score <= 99.5"#,
+        expect![[r#"
+            Ok(
+                Query {
+                    query: "rust, sqlite",
+                    constraints: Some(
+                        {
+                            "age": [
+                                GreaterThanOrEqual(
+                                    "25",
+                                ),
+                            ],
+                            "city": [
+                                Exact(
+                                    "Cordoba",
+                                ),
+                            ],
+                            "score": [
+                                LesserThanOrEqual(
+                                    "99.5",
+                                ),
+                            ],
+                            "status": [
+                                NotEqual(
+                                    "archived",
+                                ),
+                            ],
+                        },
+                    ),
+                },
+            )
+        "#]],
+    );
+}
+
+#[test]
+fn parses_structured_filters() {
+    let q = Query::from_raw(
+        "rust, sqlite",
+        vec![
+            Filter {
+                field: "city".into(),
+                op: FilterOp::Contains,
+                value: "Cordoba".into(),
+            },
+            Filter {
+                field: "age".into(),
+                op: FilterOp::Gte,
+                value: "25".into(),
+            },
+        ],
+    )
+    .expect("from_raw should succeed");
+
+    assert_eq!(q.query, "rust, sqlite");
+    let constraints = q.constraints.expect("constraints");
+    assert_eq!(constraints["city"], vec![Constraint::Contains("Cordoba".into())]);
+    assert_eq!(constraints["age"], vec![Constraint::GreaterThanOrEqual("25".into())]);
+}
+
 proptest! {
   #[test]
   fn parses_valid_query_does_not_panic(query_str in generate_valid_query()) {
@@ -231,7 +294,7 @@ proptest! {
   }
 
   #[test]
-  fn fails_gracefully_on_bad_token(bad_token in "[^,:><]+;[^,:><]+") {
+  fn fails_gracefully_on_bad_token(bad_token in "[^,:><=]+;[^,:><=]+") {
       let input = format!("query: Test, {}", bad_token);
       prop_assert!(matches!(Query::parse(&input), Err(ParsingError::InvalidToken(_))));
   }

@@ -1087,6 +1087,7 @@ dependencies = [
  "ammonia",
  "expect-test",
  "proptest",
+ "serde",
  "thiserror 2.0.14",
 ]
 
