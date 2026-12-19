@@ -1,45 +1,69 @@
-[workspace]
-members = [
- "gulfi",
- "gulfi_cli",
- "gulfi_ingest",
- "gulfi_openai",
- "gulfi_query",
- "gulfi_server",
- "gulfi_types"
-]
-resolver = "2"
-
-[workspace.package]
+[package]
+name = "gulfi"
 version = "0.7.1"
+edition = "2024"
+authors = ["Lautaro <acostaquintanalautaro@gmail.com>"]
 license = "GPL-3.0"
+
+[profile.dev]
+debug = "line-tables-only"
 
 [profile.release]
 incremental = true
 lto = "thin"
 
-[workspace.dependencies]
+[dependencies]
+# Core & error handling
 thiserror = "2.0.3"
-chrono = { version = "0.4.39", features = ["serde"] }
-axum = { version = "0.7.5", features = ["macros", "ws", "multipart"] }
-serde = { version = "1.0", features = ["derive","rc"] }
-ammonia = "4.1.2"
-serde_json = "1.0"
-tokio = { version = "1.45.0", features = ["rt", "macros", "net", "signal", "sync", "time", "io-util"] }
-tracing = "0.1.40"
-http = "1.1.0"
-rusqlite = { version = "0.35.0", features = ["bundled"] }
-zerocopy = "0.8.5"
-clap = { version = "4.5.20", features = ["derive"] }
-reqwest = { version = "0.12.8", default-features = false, features = ["blocking", "json", "stream", "rustls-tls", "gzip", "deflate"] }
-color-eyre = "0.6.3"
 eyre = "0.6.12"
+color-eyre = "0.6.3"
+chrono = { version = "0.4.39", features = ["serde"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
+serde_json = "1.0"
 serde_urlencoded = "0.7.1"
-argon2 = "0.5.3"
-password-hash = { version = "0.5.0", features = ["getrandom"] }
-config = "0.15.11"
 serde-aux = "4.7.0"
 secrecy = { version = "0.10.3", features = ["serde"] }
+config = "0.15.11"
+rand = "0.9.1"
 
+# CLI
+clap = { version = "4.5.20", features = ["derive", "cargo"] }
+base64 = "0.22"
 
+# Storage & ingestion
+rusqlite = { version = "0.35.0", features = ["bundled"] }
+sqlite-vec = "0.1.6"
+zerocopy = "0.8.5"
+csv = "1.3.0"
+crossbeam = "0.8.4"
+ammonia = "4.1.2"
 
+# HTTP client & server
+tokio = { version = "1.45.0", features = ["rt", "macros", "net", "signal", "sync", "time", "io-util"] }
+axum = { version = "0.7.5", features = ["macros", "ws", "multipart"] }
+http = "1.1.0"
+reqwest = { version = "0.12.8", default-features = false, features = ["blocking", "json", "stream", "rustls-tls", "gzip", "deflate"] }
+tower = { version = "0.5.0", features = ["limit", "buffer"] }
+tower-http = { version = "0.5.2", features = ["compression-gzip", "cors", "fs", "trace"] }
+tower-request-id = "0.3.0"
+futures = "0.3.31"
+async-stream = "0.3.6"
+moka = { version = "0.12.10", features = ["future", "logging"] }
+mime_guess = "2.0.5"
+include_dir = "0.7.4"
+webbrowser = "1.0.5"
+argon2 = "0.5.3"
+password-hash = { version = "0.5.0", features = ["getrandom"] }
+
+# Logging & tracing
+tracing = "0.1.40"
+tracing-subscriber = { version = "0.3.20", features = ["env-filter", "json", "time"] }
+tracing-error = "0.2.0"
+tracing-log = "0.2.0"
+termcolor = "1.4.1"
+
+[dev-dependencies]
+expect-test = "1.5.1"
+proptest = "1.6.0"
+tower = { version = "0.5.0", features = ["util"] }
+http-body-util = "0.1.3"

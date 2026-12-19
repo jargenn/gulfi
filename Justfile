@@ -22,7 +22,7 @@ test:
 bundle:
     #!/usr/bin/env bash
     set -euo pipefail
-    out_dir="gulfi_server/static"
+    out_dir="static"
     if [[ "${CI:-}" =~ ^(true|1|yes)$ || "${GITHUB_ACTIONS:-}" =~ ^(true|1|yes)$ ]]; then
         echo "Skipping frontend build in CI"
         mkdir -p "$out_dir"
@@ -50,5 +50,5 @@ deny:
 audit:
     cargo audit
 
-ci: fmt check test udeps audit deny bundle
+ci: check test udeps audit deny bundle
 

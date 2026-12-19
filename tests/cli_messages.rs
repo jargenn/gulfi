@@ -1,0 +1,287 @@
+use clap::CommandFactory;
+use expect_test::{Expect, expect};
+use eyre::eyre;
+use gulfi::cli::{
+    Cli, CliError, StartupInfo,
+    documents::{format_delete_not_found, format_delete_success},
+    ingest::{format_event, format_summary},
+    list::{format_documents_json, format_documents_pretty},
+    osc7501::{BlockedKind, ProgramStatus},
+};
+use gulfi::ingest::{Document, Field, IngestEvent, IngestReport, SyncStatistics};
+
+fn check(actual: impl ToString, expect: Expect) {
+    let actual = actual.to_string();
+    expect.assert_eq(&actual);
+}
+
+#[test]
+fn ingest_summary_rows_only() {
+    let report = IngestReport {
+        document: Document { name: "candidates".into(), fields: vec![] },
+        files_processed: 1,
+        rows_inserted: 42,
+        fts_synced: None,
+        vec_stats: None,
+        elapsed_ms: 120,
+    };
+
+    check(
+        format_summary(&report),
+        expect![[r#"
+
+  ✓ Ingested document 'candidates' (1 file(s), 42 row(s) inserted in 120 ms)
+"#]],
+    );
+}
+
+#[test]
+fn ingest_summary_with_fts_and_vec() {
+    let report = IngestReport {
+        document: Document { name: "articles".into(), fields: vec![] },
+        files_processed: 3,
+        rows_inserted: 150,
+        fts_synced: Some(150),
+        vec_stats: Some(SyncStatistics { total_inserted: 148, average: 312.5, time_elapsed: 640 }),
+        elapsed_ms: 820,
+    };
+
+    check(
+        format_summary(&report),
+        expect![[r#"
+
+  ✓ Ingested document 'articles' (3 file(s), 150 row(s) inserted in 820 ms)
+    • fts_articles synced (150 entries)
+    • vec_articles synced (148 embeddings in 640 ms, avg 312.5 ms/chunk)
+"#]],
+    );
+}
+
+#[test]
+fn ingest_event_messages() {
+    let events = [
+        IngestEvent::FileProcessed { name: "data/users.csv".into(), rows: 250, elapsed_ms: 18 },
+        IngestEvent::FtsStarted { doc_name: "users".into() },
+        IngestEvent::FtsCompleted { doc_name: "users".into(), rows: 250, elapsed_ms: 12 },
+        IngestEvent::VecStarted {
+            doc_name: "users".into(),
+            total_rows: 250,
+            chunks: 2,
+            chunk_size: 128,
+        },
+    ];
+
+    let rendered = events.iter().filter_map(format_event).collect::<Vec<_>>().join("\n");
+
+    check(
+        rendered,
+        expect![[r#"
+  • data/users.csv (250 rows in 18 ms)
+  Rebuilding fts_users...
+  ✓ fts_users rebuilt (250 rows in 12 ms)
+  Generating embeddings for users: 250 rows in 2 chunk(s) of up to 128..."#]],
+    );
+}
+
+#[test]
+fn list_empty_catalog() {
+    check(format_documents_pretty(&[]), expect!["No documents found in catalog."]);
+}
+
+#[test]
+fn list_multiple_documents_pretty() {
+    let docs = vec![
+        Document {
+            name: "articles".into(),
+            fields: vec![
+                Field { name: "slug".into(), vec_input: false, unique: true },
+                Field { name: "author".into(), vec_input: false, unique: false },
+                Field { name: "body".into(), vec_input: true, unique: false },
+            ],
+        },
+        Document {
+            name: "notes".into(),
+            fields: vec![Field { name: "text".into(), vec_input: true, unique: false }],
+        },
+    ];
+
+    check(
+        format_documents_pretty(&docs),
+        expect![[r#"
+articles: slug [unique], author, body [embed]
+notes: text [embed]"#]],
+    );
+}
+
+#[test]
+fn list_documents_json() {
+    let docs = vec![Document {
+        name: "notes".into(),
+        fields: vec![Field { name: "text".into(), vec_input: true, unique: false }],
+    }];
+
+    check(
+        format_documents_json(&docs).expect("serialize docs"),
+        expect![[
+            r#"[{"name":"notes","fields":[{"name":"text","vec_input":true,"unique":false}]}]"#
+        ]],
+    );
+}
+
+#[test]
+fn delete_success_and_not_found_messages() {
+    check(
+        format_delete_success("articles"),
+        expect!["  ✓ Deleted document 'articles' and its tables."],
+    );
+    check(
+        format_delete_not_found("missing_doc"),
+        expect!["No document named 'missing_doc' exists in the database catalog."],
+    );
+}
+
+#[test]
+fn cli_error_tips() {
+    let json_err: serde_json::Error =
+        serde_json::from_str::<serde_json::Value>("{bad}").unwrap_err();
+    check(
+        CliError::JsonError(json_err).format_tip(),
+        expect![[r#"
+💡 JSON error:
+   • JSON syntax error at line 1, column 2
+"#]],
+    );
+
+    let sqlite_err = CliError::SqliteError(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+        None,
+    ));
+    check(
+        sqlite_err.format_tip(),
+        expect![[r#"
+💡 SQLite database error:
+   • Database is locked by another process
+"#]],
+    );
+
+    let other_err = CliError::Other(eyre!("Column 'foo' not found"));
+    check(
+        other_err.format_tip(),
+        expect![[r#"
+💡 Error details: Column 'foo' not found
+"#]],
+    );
+}
+
+#[test]
+fn ingest_subcommand_help() {
+    let mut cmd = Cli::command();
+    let sub = cmd.find_subcommand_mut("ingest").expect("ingest subcommand should exist");
+    let help = sub.render_help().to_string();
+
+    check(
+        help,
+        expect![[r#"
+Dynamically ingests a CSV/JSON file or directory into SQLite
+
+Usage: ingest [OPTIONS] --embed-cols <EMBED_COLS> <PATH>
+
+Arguments:
+  <PATH>  Path to a CSV/JSON file or a directory containing CSV/JSON files
+
+Options:
+      --embed-cols <EMBED_COLS>    Column names to combine and embed (comma-separated or repeated)
+      --name <NAME>                Optional document/table name (defaults to file stem or directory name)
+      --unique-cols <UNIQUE_COLS>  Optional column names with UNIQUE constraints (comma-separated or repeated)
+      --force                      Drop and recreate existing tables for this document before ingesting
+      --strategy <STRATEGY>        Indexing strategy after loading rows: none, fts, vector, or all [default: fts] [possible values: none, fts, vector, all]
+      --base-delay <BASE_DELAY>    Base delay (in seconds) for exponential backoff on OpenAI rate limits [default: 2]
+      --chunk-size <CHUNK_SIZE>    Number of rows per OpenAI embedding request [default: 1024]
+      --concurrency <CONCURRENCY>  Maximum number of concurrent OpenAI embedding requests [default: 4]
+  -h, --help                       Print help
+"#]],
+    );
+}
+
+#[test]
+fn osc7501_sequences() {
+    // Spec-conformance check against the canonical example from the OSC 7501 docs:
+    // https://www.superlogical.com/rex/docs/build/program-status
+    let blocked = ProgramStatus::blocked(
+        BlockedKind::Permission,
+        "Apply 3 to add, 1 to change, 0 to destroy?",
+    )
+    .with_app("terraform");
+    check(
+        blocked.format_sequence().escape_debug(),
+        expect![[r#"\u{1b}]7501;state=blocked:kind=permission:app=terraform:msg=QXBwbHkgMyB0byBhZGQsIDEgdG8gY2hhbmdlLCAwIHRvIGRlc3Ryb3k/\u{1b}\\"#]],
+    );
+
+    let working = ProgramStatus::working("Embedding docs (2/4 chunks)")
+        .with_id("ingest/vec")
+        .with_progress(50);
+    check(
+        working.format_sequence().escape_debug(),
+        expect![[r#"\u{1b}]7501;state=working:app=gulfi:id=ingest/vec:progress=50:msg=RW1iZWRkaW5nIGRvY3MgKDIvNCBjaHVua3Mp\u{1b}\\"#]],
+    );
+
+    let clamped = ProgramStatus::working("Almost done").with_progress(150);
+    check(
+        clamped.format_sequence().escape_debug(),
+        expect![[r#"\u{1b}]7501;state=working:app=gulfi:progress=100:msg=QWxtb3N0IGRvbmU=\u{1b}\\"#]],
+    );
+
+    check(
+        ProgramStatus::idle("Serving at http://127.0.0.1:3000")
+            .format_sequence()
+            .escape_debug(),
+        expect![[r#"\u{1b}]7501;state=idle:app=gulfi:msg=U2VydmluZyBhdCBodHRwOi8vMTI3LjAuMC4xOjMwMDA=\u{1b}\\"#]],
+    );
+
+    check(
+        ProgramStatus::done("Ingested 'articles' (42 rows)")
+            .format_sequence()
+            .escape_debug(),
+        expect![[r#"\u{1b}]7501;state=done:app=gulfi:msg=SW5nZXN0ZWQgJ2FydGljbGVzJyAoNDIgcm93cyk=\u{1b}\\"#]],
+    );
+
+    check(
+        ProgramStatus::error("Ingest failed")
+            .format_sequence()
+            .escape_debug(),
+        expect![[r#"\u{1b}]7501;state=error:app=gulfi:msg=SW5nZXN0IGZhaWxlZA==\u{1b}\\"#]],
+    );
+
+    check(
+        ProgramStatus::clear().format_sequence().escape_debug(),
+        expect![[r#"\u{1b}]7501;state=clear:app=gulfi\u{1b}\\"#]],
+    );
+}
+
+#[test]
+fn startup_info_format() {
+    let info = StartupInfo {
+        version: "0.7.1",
+        profile: "debug",
+        target: "x86_64-unknown-linux-gnu",
+        git_commit: Some("abc1234"),
+        rustc: Some("rustc 1.99.1"),
+        cc: "gcc (GCC) 16.2.0",
+        linker: "GNU ld (GNU Binutils) 2.46",
+        sqlite_version: Some("3.49.1".into()),
+        sqlite_vec_version: Some("v0.1.6".into()),
+        db_path: Some("./gulfi.db".into()),
+    };
+
+    check(
+        info.format(),
+        expect![[r#"
+gulfi v0.7.1 (debug, x86_64-unknown-linux-gnu, abc1234)
+  rustc:  rustc 1.99.1
+  cc:     gcc (GCC) 16.2.0
+  linker: GNU ld (GNU Binutils) 2.46
+  sqlite: v3.49.1 (sqlite-vec v0.1.6)
+  db:     ./gulfi.db
+"#]],
+    );
+}
