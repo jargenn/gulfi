@@ -18,3 +18,6 @@ pub use search::*;
 
 mod documents;
 pub use documents::*;
+
+mod ingest;
+pub use ingest::*;

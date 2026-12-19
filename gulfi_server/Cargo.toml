@@ -48,4 +48,8 @@ gulfi_openai = { path = "../gulfi_openai/"}
 thiserror.workspace = true
 tracing-log = "0.2.0"
 
+[dev-dependencies]
+tower = { version = "0.5.0", features = ["util"] }
+http-body-util = "0.1.3"
+
 

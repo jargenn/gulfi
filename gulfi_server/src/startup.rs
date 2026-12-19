@@ -1,6 +1,11 @@
 use axum::{
-    BoxError, Extension, Router, body::Body, error_handling::HandleErrorLayer, http::Request,
-    routing::get, serve::Serve,
+    BoxError, Extension, Router,
+    body::Body,
+    error_handling::HandleErrorLayer,
+    extract::DefaultBodyLimit,
+    http::Request,
+    routing::{delete, get, post},
+    serve::Serve,
 };
 use color_eyre::owo_colors::OwoColorize;
 use eyre::Result;
@@ -33,8 +38,8 @@ use crate::bg_tasks::{WriteJob, spawn_writer_task};
 use crate::configuration::Settings;
 use crate::formatter::ColoredOnResponse;
 use crate::routes::{
-    add_favoritos, auth, delete_favoritos, delete_historial, documents, favoritos, health_check,
-    historial_detailed, historial_summary, search, serve_assets,
+    add_favoritos, auth, delete_document, delete_favoritos, delete_historial, documents, favoritos,
+    health_check, historial_detailed, historial_summary, ingest_document, search, serve_assets,
 };
 use gulfi_types::SearchStrategy;
 
@@ -231,7 +236,9 @@ impl Application {
     }
 }
 
-pub fn build_server(listener: TcpListener, state: ServerState) -> Result<Serve<Router, Router>> {
+const MAX_INGEST_BODY_BYTES: usize = 100 * 1024 * 1024;
+
+pub fn build_router(state: ServerState) -> Result<Router> {
     let historial_routes = Router::new()
         .route("/:doc/history", get(historial_summary).delete(delete_historial))
         .route("/:doc/history-full", get(historial_detailed));
@@ -244,16 +251,22 @@ pub fn build_server(listener: TcpListener, state: ServerState) -> Result<Serve<R
             .layer(BufferLayer::new(1024)), // .layer(RateLimitLayer::new(1000, Duration::from_secs(1))),
     );
 
+    let ingest_routes = Router::new()
+        .route("/ingest", post(ingest_document))
+        .layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES));
+
     let frontend_routes =
         Router::new().route("/assets/*path", get(serve_assets)).fallback(serve_assets);
 
     let api_routes = Router::new()
         .nest("/api", search_routes)
         .nest("/api", historial_routes)
+        .nest("/api", ingest_routes)
         .route("/api/auth", get(auth))
         .route("/api/health_check", get(health_check))
         .route("/api/:doc/favorites", get(favoritos).post(add_favoritos).delete(delete_favoritos))
-        .route("/api/documents", get(documents));
+        .route("/api/documents", get(documents))
+        .route("/api/documents/:doc", delete(delete_document));
 
     let mut server = api_routes.merge(frontend_routes).with_state(state);
 
@@ -290,7 +303,12 @@ pub fn build_server(listener: TcpListener, state: ServerState) -> Result<Serve<R
         )
         .layer(CompressionLayer::new());
 
-    Ok(axum::serve(listener, server))
+    Ok(server)
+}
+
+pub fn build_server(listener: TcpListener, state: ServerState) -> Result<Serve<Router, Router>> {
+    let router = build_router(state)?;
+    Ok(axum::serve(listener, router))
 }
 
 pub async fn run_server(configuration: Settings, start: Instant, open: bool) -> Result<()> {

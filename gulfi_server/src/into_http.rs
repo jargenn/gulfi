@@ -29,6 +29,7 @@ impl<T: IntoResponse> IntoHttp for T {
 pub enum HttpError {
     AuthError { msg: String, err: String },
     MissingDocument { msg: String },
+    InvalidInput { msg: String },
     Internal { err: String },
     BadRequest { message: String, valid_fields: Vec<String>, invalid_fields: Vec<String> },
     Parsing(ParsingError),
@@ -65,6 +66,10 @@ impl HttpError {
     pub fn missing_document(message: impl Into<String>) -> Self {
         HttpError::MissingDocument { msg: message.into() }
     }
+
+    pub fn invalid_input(message: impl Into<String>) -> Self {
+        HttpError::InvalidInput { msg: message.into() }
+    }
 }
 
 macro_rules! impl_from {
@@ -91,6 +96,10 @@ impl IntoResponse for HttpError {
         match self {
             HttpError::MissingDocument { msg } => {
                 (StatusCode::BAD_REQUEST, Json(json!( { "msg":msg, "date": date } )))
+                    .into_response()
+            }
+            HttpError::InvalidInput { msg } => {
+                (StatusCode::BAD_REQUEST, Json(json!( { "err": msg, "date": date } )))
                     .into_response()
             }
 
@@ -168,6 +177,7 @@ impl fmt::Display for HttpError {
         let msg = match self {
             HttpError::AuthError { msg, err } => format!("{msg}{err}"),
             HttpError::MissingDocument { msg } => msg.to_owned(),
+            HttpError::InvalidInput { msg } => msg.to_owned(),
             HttpError::Internal { err } => err.to_owned(),
             HttpError::BadRequest { message, .. } => message.to_owned(),
             HttpError::Parsing(parsing_error) => parsing_error.to_string(),
