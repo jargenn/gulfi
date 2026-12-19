@@ -19,21 +19,18 @@ fn main() -> eyre::Result<()> {
 }
 
 fn run_cli(mut cli: Cli) -> Result<(), CliError> {
-    cli.merge_with_config(&get_configuration()?);
+    let config = get_configuration()?;
+    cli.merge_with_config(&config);
 
     match cli.command {
-        Command::List { message_format } => {
-            let db_path = cli.db.as_ref().expect("db file missing");
-            gulfi::cli::list::handle(db_path, message_format).or_exit();
-        }
         Command::Delete { document } => {
             let db_path = cli.db.as_ref().expect("db file missing");
             gulfi::cli::documents::delete_document(db_path, &document).or_exit();
         }
         Command::Serve { interface, port, open } => {
             let db_path = cli.db.clone();
-            let overrides = ServerOverrides::new(interface, port, db_path);
-            gulfi::cli::server::start_server(overrides, open)?;
+            let overrides = ServerOverrides::new(interface, port, db_path, cli.loglevel, open);
+            gulfi::cli::server::start_server(overrides)?;
         }
         Command::Ingest {
             path,
@@ -49,15 +46,16 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
             let db_path = cli.db.as_ref().expect("db file missing");
             let start = Instant::now();
 
+            let base_delay_secs = base_delay.unwrap_or(config.embedding_provider.base_delay_secs);
             let options = IngestOptions {
                 name,
                 embed_cols,
                 unique_cols,
                 force,
                 strategy: strategy.into(),
-                base_delay_ms: base_delay * 1000,
-                chunk_size,
-                concurrency,
+                base_delay_ms: base_delay_secs * 1000,
+                chunk_size: chunk_size.unwrap_or(config.embedding_provider.chunk_size),
+                concurrency: concurrency.unwrap_or(config.embedding_provider.concurrency),
             };
 
             gulfi::cli::ingest::handle(db_path, &path, &options)?;

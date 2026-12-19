@@ -26,8 +26,9 @@ use std::{net::IpAddr, path::PathBuf};
     ))
 ]
 pub struct Cli {
-    #[arg(long = "level", default_value = "INFO")]
-    pub loglevel: String,
+    /// Log level filter (overrides app_settings.log_level in config).
+    #[arg(long = "level")]
+    pub loglevel: Option<String>,
 
     /// Path to the sqlite database
     #[arg(long = "database-path")]
@@ -78,22 +79,17 @@ pub enum Command {
         #[arg(long, value_enum, default_value_t = UpdateStrategy::Fts)]
         strategy: UpdateStrategy,
 
-        /// Base delay (in seconds) for exponential backoff on OpenAI rate limits.
-        #[arg(long, default_value_t = 2)]
-        base_delay: u64,
+        /// Base delay (in seconds) for exponential backoff on embedding rate limits (overrides config).
+        #[arg(long)]
+        base_delay: Option<u64>,
 
-        /// Number of rows per OpenAI embedding request.
-        #[arg(long, default_value_t = 1024)]
-        chunk_size: usize,
+        /// Number of rows per embedding request (overrides config).
+        #[arg(long)]
+        chunk_size: Option<usize>,
 
-        /// Maximum number of concurrent OpenAI embedding requests.
-        #[arg(long, default_value_t = 4)]
-        concurrency: usize,
-    },
-    /// Lists all cataloged documents in the database.
-    List {
-        #[arg(long, value_enum, default_value_t = MessageFormat::PrettyText)]
-        message_format: MessageFormat,
+        /// Maximum number of concurrent embedding requests (overrides config).
+        #[arg(long)]
+        concurrency: Option<usize>,
     },
     /// Deletes a document and its tables from the SQLite database.
     Delete { document: String },
@@ -107,12 +103,6 @@ impl Cli {
     pub fn check_config() -> Result<(), CliError> {
         crate::cli::commands::configuration::create_config_template()
     }
-}
-
-#[derive(Debug, Clone, ValueEnum, PartialEq, Eq)]
-pub enum MessageFormat {
-    Json,
-    PrettyText,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]

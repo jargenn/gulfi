@@ -13,11 +13,19 @@ pub struct ServerOverrides {
     interface: Option<IpAddr>,
     port: Option<u16>,
     db_path: Option<PathBuf>,
+    log_level: Option<String>,
+    open_browser: bool,
 }
 
 impl ServerOverrides {
-    pub fn new(interface: Option<IpAddr>, port: Option<u16>, db_path: Option<PathBuf>) -> Self {
-        Self { interface, port, db_path }
+    pub fn new(
+        interface: Option<IpAddr>,
+        port: Option<u16>,
+        db_path: Option<PathBuf>,
+        log_level: Option<String>,
+        open_browser: bool,
+    ) -> Self {
+        Self { interface, port, db_path, log_level, open_browser }
     }
 
     pub fn apply_to_config(self, config: &mut Settings) {
@@ -30,10 +38,16 @@ impl ServerOverrides {
         if let Some(port) = self.port {
             config.app_settings.port = port;
         }
+        if let Some(log_level) = self.log_level {
+            config.app_settings.log_level = log_level;
+        }
+        if self.open_browser {
+            config.app_settings.open_browser = true;
+        }
     }
 }
 
-pub fn start_server(overrides: ServerOverrides, open: bool) -> Result<(), CliError> {
+pub fn start_server(overrides: ServerOverrides) -> Result<(), CliError> {
     let start = Instant::now();
 
     let mut configuration = get_configuration()?;
@@ -41,7 +55,7 @@ pub fn start_server(overrides: ServerOverrides, open: bool) -> Result<(), CliErr
 
     print_startup_info(Some(&configuration.db_settings.path));
 
-    let subscriber = get_subscriber("info".into());
+    let subscriber = get_subscriber(configuration.app_settings.log_level.clone());
     init_subscriber(subscriber);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -49,6 +63,7 @@ pub fn start_server(overrides: ServerOverrides, open: bool) -> Result<(), CliErr
 
     ProgramStatus::working("Starting server...").emit();
 
+    let open = configuration.app_settings.open_browser;
     let result = rt.block_on(run_server_with_hook(configuration, start, open, |url| {
         let msg = format!("Serving at {url}");
         ProgramStatus::idle(&msg).emit();

@@ -5,10 +5,9 @@ use gulfi::cli::{
     Cli, CliError, StartupInfo,
     documents::{format_delete_not_found, format_delete_success},
     ingest::{format_event, format_summary},
-    list::{format_documents_json, format_documents_pretty},
     osc7501::{BlockedKind, ProgramStatus},
 };
-use gulfi::ingest::{Document, Field, IngestEvent, IngestReport, SyncStatistics};
+use gulfi::ingest::{Document, IngestEvent, IngestReport, SyncStatistics};
 
 fn check(actual: impl ToString, expect: Expect) {
     let actual = actual.to_string();
@@ -84,51 +83,6 @@ fn ingest_event_messages() {
 }
 
 #[test]
-fn list_empty_catalog() {
-    check(format_documents_pretty(&[]), expect!["No documents found in catalog."]);
-}
-
-#[test]
-fn list_multiple_documents_pretty() {
-    let docs = vec![
-        Document {
-            name: "articles".into(),
-            fields: vec![
-                Field { name: "slug".into(), vec_input: false, unique: true },
-                Field { name: "author".into(), vec_input: false, unique: false },
-                Field { name: "body".into(), vec_input: true, unique: false },
-            ],
-        },
-        Document {
-            name: "notes".into(),
-            fields: vec![Field { name: "text".into(), vec_input: true, unique: false }],
-        },
-    ];
-
-    check(
-        format_documents_pretty(&docs),
-        expect![[r#"
-articles: slug [unique], author, body [embed]
-notes: text [embed]"#]],
-    );
-}
-
-#[test]
-fn list_documents_json() {
-    let docs = vec![Document {
-        name: "notes".into(),
-        fields: vec![Field { name: "text".into(), vec_input: true, unique: false }],
-    }];
-
-    check(
-        format_documents_json(&docs).expect("serialize docs"),
-        expect![[
-            r#"[{"name":"notes","fields":[{"name":"text","vec_input":true,"unique":false}]}]"#
-        ]],
-    );
-}
-
-#[test]
 fn delete_success_and_not_found_messages() {
     check(
         format_delete_success("articles"),
@@ -195,9 +149,9 @@ Options:
       --unique-cols <UNIQUE_COLS>  Optional column names with UNIQUE constraints (comma-separated or repeated)
       --force                      Drop and recreate existing tables for this document before ingesting
       --strategy <STRATEGY>        Indexing strategy after loading rows: none, fts, vector, or all [default: fts] [possible values: none, fts, vector, all]
-      --base-delay <BASE_DELAY>    Base delay (in seconds) for exponential backoff on OpenAI rate limits [default: 2]
-      --chunk-size <CHUNK_SIZE>    Number of rows per OpenAI embedding request [default: 1024]
-      --concurrency <CONCURRENCY>  Maximum number of concurrent OpenAI embedding requests [default: 4]
+      --base-delay <BASE_DELAY>    Base delay (in seconds) for exponential backoff on embedding rate limits (overrides config)
+      --chunk-size <CHUNK_SIZE>    Number of rows per embedding request (overrides config)
+      --concurrency <CONCURRENCY>  Maximum number of concurrent embedding requests (overrides config)
   -h, --help                       Print help
 "#]],
     );

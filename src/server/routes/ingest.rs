@@ -21,7 +21,7 @@ use crate::server::{into_http::HttpError, startup::ServerState};
 /// - `unique_cols`: optional unique column names (comma-separated or repeated)
 /// - `force`: optional boolean (`true` / `1`) to drop and recreate existing tables
 /// - `strategy`: optional indexing strategy (`none` | `fts` | `vector` | `all`, default `fts`)
-/// - `chunk_size`: optional batch size for OpenAI embedding requests (default `1024`)
+/// - `chunk_size`: optional batch size for embedding requests (default `512`)
 /// - `concurrency`: optional max concurrent OpenAI requests (default `4`)
 /// - `base_delay_ms`: optional exponential backoff base delay in ms (default `2000`)
 #[instrument(name = "ingest.upload", skip(app, multipart))]

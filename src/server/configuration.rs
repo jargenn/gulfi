@@ -19,6 +19,22 @@ fn default_embedding_model() -> String {
     crate::ingest::DEFAULT_EMBEDDING_MODEL.to_owned()
 }
 
+fn default_chunk_size() -> usize {
+    512
+}
+
+fn default_concurrency() -> usize {
+    4
+}
+
+fn default_base_delay_secs() -> u64 {
+    2
+}
+
+fn default_log_level() -> String {
+    "info".to_owned()
+}
+
 #[derive(Deserialize, Debug, Clone)]
 pub struct EmbeddingProviderSettings {
     pub endpoint_url: String,
@@ -30,6 +46,12 @@ pub struct EmbeddingProviderSettings {
     pub dimensions: Option<usize>,
     #[serde(default)]
     pub encoding_format: Option<String>,
+    #[serde(default = "default_chunk_size")]
+    pub chunk_size: usize,
+    #[serde(default = "default_concurrency")]
+    pub concurrency: usize,
+    #[serde(default = "default_base_delay_secs")]
+    pub base_delay_secs: u64,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -38,12 +60,16 @@ pub struct ApplicationSettings {
     #[serde(deserialize_with = "deserialize_number_from_string")]
     pub port: u16,
     pub host: IpAddr,
+    #[serde(default = "default_log_level")]
+    pub log_level: String,
+    #[serde(default)]
+    pub open_browser: bool,
 }
 
 impl ApplicationSettings {
     #[must_use]
     pub fn new(name: String, port: u16, host: IpAddr) -> Self {
-        Self { name, port, host }
+        Self { name, port, host, log_level: default_log_level(), open_browser: false }
     }
 }
 

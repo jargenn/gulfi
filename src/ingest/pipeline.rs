@@ -56,7 +56,7 @@ impl Default for IngestOptions {
             force: false,
             strategy: IngestStrategy::Fts,
             base_delay_ms: 2000,
-            chunk_size: 1024,
+            chunk_size: 512,
             concurrency: 4,
         }
     }

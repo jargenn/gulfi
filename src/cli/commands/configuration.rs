@@ -12,12 +12,17 @@ app_settings:
     name: "MyApp"
     port: "3000"
     host: "127.0.0.1"
+    log_level: "info"
+    open_browser: false
 embedding_provider:
     endpoint_url: "https://api.openai.com/v1/embeddings"
     auth_token: "your-secret-token-here"
     model: "text-embedding-3-small"
     dimensions: 1536
     encoding_format: "float"
+    chunk_size: 512
+    concurrency: 4
+    base_delay_secs: 2
 db_settings:
     path: "./gulfi.db"
 "#;

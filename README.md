@@ -19,9 +19,6 @@ Gulfi is built for **single-user, local hybrid search over arbitrary CSV and JSO
 # Ingest a CSV/JSON file or directory
 gulfi ingest ./path/to/data.csv --embed-cols title,body --strategy fts
 
-# List cataloged documents
-gulfi list
-
 # Start the local HTTP server
 gulfi serve
 ```
