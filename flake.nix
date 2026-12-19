@@ -112,6 +112,8 @@
 
             packages = with pkgs; [
               cargo-expand
+              pnpm
+              nodejs_24
               cargo-nextest
               cargo-audit
               cargo-deny

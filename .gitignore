@@ -14,3 +14,9 @@ meta.json
 /release
 /backups
 
+# pnpm / Node
+node_modules/
+.pnpm-store/
+pnpm-debug.log*
+.pnpm-debug.log*
+

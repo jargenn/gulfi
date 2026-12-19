@@ -2,7 +2,7 @@
 
 <div align="center">
 
-[![CircleCI](https://dl.circleci.com/status-badge/img/circleci/HVk4cDAtMKJw9W8KJXwwZC/YDFhpnAeGZetGyePNFt7ZC/tree/main.svg?style=svg)](https://dl.circleci.com/status-badge/redirect/circleci/HVk4cDAtMKJw9W8KJXwwZC/YDFhpnAeGZetGyePNFt7ZC/tree/main) ![Status: Beta](https://img.shields.io/badge/status-beta%20but%20usable-brightgreen)
+![Status: Beta](https://img.shields.io/badge/status-beta%20but%20usable-brightgreen)
 
 **Lightweight web search server backed by SQLite**
 
