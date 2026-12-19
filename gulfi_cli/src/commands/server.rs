@@ -41,17 +41,13 @@ impl ServerOverrides {
     }
 }
 
-pub fn start_server(
-    overrides: ServerOverrides,
-    open: bool,
-    telemetry: bool,
-) -> Result<(), CliError> {
+pub fn start_server(overrides: ServerOverrides, open: bool) -> Result<(), CliError> {
     let start = Instant::now();
 
     let mut configuration = get_configuration()?;
     overrides.apply_to_config(&mut configuration);
 
-    let subscriber = get_subscriber(&configuration, "info".into(), telemetry);
+    let subscriber = get_subscriber("info".into());
     init_subscriber(subscriber);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

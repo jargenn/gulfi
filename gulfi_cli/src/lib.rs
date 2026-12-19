@@ -56,10 +56,6 @@ pub enum Command {
         /// Opens the web interface in the default browser.
         #[arg(long, default_value = "false")]
         open: bool,
-
-        /// Connects to an observability tool (just Honeycomb for now).
-        #[arg(long, default_value = "false")]
-        telemetry: bool,
     },
     /// Dynamically ingests a CSV/JSON file or directory into SQLite.
     Ingest {

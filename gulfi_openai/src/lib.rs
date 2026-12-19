@@ -10,7 +10,7 @@ use eyre::Result;
 use rand::Rng;
 use reqwest::blocking::{Client, Response};
 use serde::{Deserialize, Serialize};
-use tracing::{debug, error, info, instrument, warn};
+use tracing::{debug, info, instrument, warn};
 
 const MAX_RETRIES: u32 = 5;
 
@@ -136,7 +136,7 @@ impl OpenAIClient {
             }
         }
 
-        let response: ResponseBody = simd_json::serde::from_slice(&mut payload)?;
+        let response: ResponseBody = serde_json::from_slice(&payload)?;
 
         let elapsed = start.elapsed().as_millis();
         let _ = tx.send(EmbeddingEvent {

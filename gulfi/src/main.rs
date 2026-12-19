@@ -34,10 +34,10 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
             let db_path = cli.db.as_ref().expect("db file missing");
             gulfi_cli::documents::delete_document(db_path, &document).or_exit();
         }
-        Command::Serve { interface, port, open, pool_size, telemetry } => {
+        Command::Serve { interface, port, open, pool_size } => {
             let db_path = cli.db.clone();
             let overrides = ServerOverrides::new(interface, port, db_path, pool_size);
-            gulfi_cli::server::start_server(overrides, open, telemetry)?;
+            gulfi_cli::server::start_server(overrides, open)?;
         }
         Command::Ingest {
             path,

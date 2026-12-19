@@ -18,11 +18,6 @@ embedding_provider:
 db_settings:
     pool_size: "10"
     path: "./gulfi.db"
-tracer_provider:
-    service_name: my-app
-    protocol: HttpBinary
-    api_key: "secret-api-key"
-    endpoint: "endpoint"
 "#;
 
 pub fn create_config_template() -> Result<(), CliError> {

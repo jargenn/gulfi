@@ -17,10 +17,6 @@ rand = "0.9.1"
 moka = { version = "0.12.10", features = ["future", "logging"] }
 tracing-error = "0.2.0"
 async-stream = "0.3.6"
-tracing-opentelemetry = "0.31.0"
-opentelemetry = "0.30.0"
-opentelemetry_sdk = "0.30.0"
-opentelemetry-otlp = {version = "0.30.0", features = ["serialize"] }
 futures = "0.3.31"
 
 eyre.workspace = true

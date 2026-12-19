@@ -8,11 +8,12 @@ use rusqlite::{
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+#[cfg(test)]
 use ts_rs::TS;
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, Default, TS, PartialEq, Eq)]
-#[ts(rename_all = "lowercase")]
-#[ts(export)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(rename_all = "lowercase", export))]
 pub enum SearchStrategy {
     #[default]
     Fts,
@@ -70,8 +71,9 @@ impl FromSql for SearchStrategy {
     }
 }
 
-#[derive(Debug, Error, TS)]
-#[ts(export)]
+#[derive(Debug, Error)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export))]
 enum SearchStrategyError {
     #[error(
         "'{0}' No es una estrategia de búsqueda soportada, usa 'fts', 'semantic_search' o 'rrf'"
@@ -79,8 +81,9 @@ enum SearchStrategyError {
     UnsupportedSearchStrategy(String),
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, TS)]
-#[ts(export)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export))]
 pub enum Sexo {
     #[default]
     U,
