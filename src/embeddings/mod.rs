@@ -1,33 +1,57 @@
-use crate::types::embedding_events::{EmbeddingEvent, EmbeddingEventKind};
-use secrecy::{ExposeSecret, SecretBox, SecretString};
 use std::io::Read;
 use std::{
     sync::mpsc::Sender,
     time::{Duration, Instant},
 };
 
-use eyre::Result;
+use eyre::{Result, WrapErr, bail};
 use rand::Rng;
 use reqwest::blocking::{Client, Response};
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info, instrument, warn};
 
+use crate::server::configuration::EmbeddingProviderSettings;
+use crate::types::embedding_events::{EmbeddingEvent, EmbeddingEventKind};
+
 const MAX_RETRIES: u32 = 5;
 
+/// Generic client for any OpenAI-compatible `/v1/embeddings` HTTP endpoint
+/// (OpenAI, Ollama, llama.cpp, LM Studio, vLLM, OpenRouter, Mistral, etc.).
 #[derive(Debug, Clone)]
-pub struct OpenAIClient {
-    pub auth_token: SecretString,
+pub struct EmbeddingClient {
     pub endpoint_url: String,
+    pub model: String,
+    pub auth_token: Option<SecretString>,
+    pub dimensions: Option<usize>,
+    pub encoding_format: Option<String>,
 }
 
-type TechDebt = (Vec<(u64, Vec<f32>)>, u128);
+type BatchEmbeddingResult = (Vec<(u64, Vec<f32>)>, u128);
 
-impl OpenAIClient {
-    pub fn new(auth_token: String, endpoint_url: String) -> Self {
-        Self { auth_token: SecretString::new(auth_token.into()), endpoint_url }
+impl EmbeddingClient {
+    pub fn new(
+        endpoint_url: String,
+        model: String,
+        auth_token: Option<SecretString>,
+        dimensions: Option<usize>,
+        encoding_format: Option<String>,
+    ) -> Self {
+        let auth_token = auth_token.filter(|s| !s.expose_secret().trim().is_empty());
+        Self { endpoint_url, model, auth_token, dimensions, encoding_format }
     }
+
+    pub fn from_settings(settings: &EmbeddingProviderSettings) -> Self {
+        Self::new(
+            settings.endpoint_url.clone(),
+            settings.model.clone(),
+            settings.auth_token.clone(),
+            settings.dimensions,
+            settings.encoding_format.clone(),
+        )
+    }
+
     // https://community.openai.com/t/does-the-index-field-on-an-embedding-response-correlate-to-the-index-of-the-input-text-it-was-generated-from/526099
-    // FIX: Siempre hay una request que devuelve 400 no 429.
     pub fn embed_vector(
         &self,
         indices: Vec<u64>,
@@ -36,7 +60,7 @@ impl OpenAIClient {
         proc_id: usize,
         base_delay: u64,
         tx: Sender<EmbeddingEvent>,
-    ) -> Result<TechDebt> {
+    ) -> Result<BatchEmbeddingResult> {
         let global_start = Instant::now();
 
         let _ = tx.send(EmbeddingEvent {
@@ -46,13 +70,10 @@ impl OpenAIClient {
 
         let request = RequestBody {
             input,
-            model: "text-embedding-3-small".to_owned(),
-            encoding_format: Some(EncodingFormat::Float),
-            dimensions: Some(1536),
+            model: self.model.clone(),
+            encoding_format: self.encoding_format.clone(),
+            dimensions: self.dimensions,
         };
-
-        let open_ai_key = self.auth_token.clone();
-        let endpoint_url = self.endpoint_url.clone();
 
         let mut current_try = 0;
         let mut response = None;
@@ -70,9 +91,9 @@ impl OpenAIClient {
             let call = EmbeddingCall {
                 request: EmbeddingRequest {
                     client,
-                    token: &open_ai_key,
+                    token: self.auth_token.as_ref(),
                     request: &request,
-                    endpoint_url: &endpoint_url,
+                    endpoint_url: &self.endpoint_url,
                 },
                 retry: RetryContext {
                     attempt: current_try,
@@ -87,7 +108,7 @@ impl OpenAIClient {
                     let elapsed = req_start.elapsed().as_millis();
                     let _ = tx.send(EmbeddingEvent {
                         proc_id,
-                        kind: EmbeddingEventKind::RequestSuccessful { elapsed_ms: (elapsed) },
+                        kind: EmbeddingEventKind::RequestSuccessful { elapsed_ms: elapsed },
                     });
                     response = Some(resp);
                     break;
@@ -121,25 +142,26 @@ impl OpenAIClient {
         let _ = tx.send(EmbeddingEvent { proc_id, kind: EmbeddingEventKind::ParsingResponse });
         let start = Instant::now();
 
-        // let capacity = response.content_length().unwrap_or(0) as usize;
-        // let mut payload = Vec::with_capacity(capacity);
-        // response.read_to_end(&mut payload)?;
-
         let capacity = response.content_length().unwrap_or(0) as usize;
         let mut payload = Vec::with_capacity(capacity);
-        let mut buffer = [0; 8192]; // 8KB buffer
+        let mut buffer = [0; 8192];
 
         loop {
-            match response.read(&mut buffer)? {
-                0 => break, // EOF
+            match response.read(&mut buffer).wrap_err("Failed to read embedding response body")? {
+                0 => break,
                 n => payload.extend_from_slice(&buffer[..n]),
             }
         }
 
         let mut de = serde_json::Deserializer::from_slice(&payload);
-        let response: ResponseBody = serde_path_to_error::deserialize(&mut de).map_err(|e| {
+        let mut response: ResponseBody = serde_path_to_error::deserialize(&mut de).map_err(|e| {
             eyre::eyre!("Failed to parse embeddings response at '{}': {}", e.path(), e.inner())
         })?;
+
+        // Sort by `index` when provided so out-of-order responses still align with `indices`.
+        if response.embeddings.iter().all(|obj| obj.index.is_some()) {
+            response.embeddings.sort_by_key(|obj| obj.index.unwrap_or(usize::MAX));
+        }
 
         let elapsed = start.elapsed().as_millis();
         let _ = tx.send(EmbeddingEvent {
@@ -161,50 +183,63 @@ impl OpenAIClient {
         Ok((embedding, total_elapsed))
     }
 
-    #[instrument(name = "embed.request", skip(self, input, client) ,  fields(url = %self.endpoint_url, input_len = input.len()))]
+    #[instrument(
+        name = "embed.request",
+        skip(self, input, client),
+        fields(url = %self.endpoint_url, model = %self.model, input_len = input.len())
+    )]
     pub async fn embed_single(&self, input: &str, client: &reqwest::Client) -> Result<Vec<f32>> {
-        let input = input.to_string();
         let global_start = Instant::now();
 
-        #[derive(Serialize, Deserialize)]
-        pub struct RequestBody {
-            pub input: String,
-            pub model: String,
-            pub encoding_format: Option<EncodingFormat>,
-            pub dimensions: Option<u64>,
+        #[derive(Serialize)]
+        struct SingleRequestBody<'a> {
+            input: &'a str,
+            model: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            encoding_format: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            dimensions: Option<usize>,
         }
 
-        let request = RequestBody {
+        let request = SingleRequestBody {
             input,
-            model: "text-embedding-3-small".to_owned(),
-            encoding_format: Some(EncodingFormat::Float),
-            dimensions: Some(1536),
+            model: &self.model,
+            encoding_format: self.encoding_format.as_deref(),
+            dimensions: self.dimensions,
         };
 
-        let open_ai_key = self.auth_token.clone();
-        let endpoint_url = self.endpoint_url.clone();
-
         let req_start = Instant::now();
-        info!("Sending request to Open AI...");
-        let response = client
-            .post(endpoint_url)
-            .bearer_auth(open_ai_key.expose_secret())
-            .json(&request)
-            .send()
-            .await?;
+        info!("Sending embedding request to {}...", self.endpoint_url);
+        let mut req_builder = client.post(&self.endpoint_url).json(&request);
+        if let Some(token) = &self.auth_token {
+            req_builder = req_builder.bearer_auth(token.expose_secret());
+        }
 
-        assert_eq!(response.status().as_u16(), 200);
+        let response = req_builder
+            .send()
+            .await
+            .wrap_err_with(|| format!("Failed to send embedding request to {}", self.endpoint_url))?;
+
+        let status = response.status();
+        if !status.is_success() {
+            let err_body = response.text().await.unwrap_or_else(|_| "No response body".to_owned());
+            bail!("Embedding request to {} failed with {status}: {err_body}", self.endpoint_url);
+        }
         info!("request took {} ms", req_start.elapsed().as_millis());
 
         let start = Instant::now();
-        let response: ResponseBody = response.json().await?;
+        let payload = response.bytes().await.wrap_err("Failed to read embedding response bytes")?;
+        let mut de = serde_json::Deserializer::from_slice(&payload);
+        let response: ResponseBody = serde_path_to_error::deserialize(&mut de).map_err(|e| {
+            eyre::eyre!("Failed to parse embeddings response at '{}': {}", e.path(), e.inner())
+        })?;
         info!("Parsing the response took {} ms", start.elapsed().as_millis());
 
         let embedding = response
             .embeddings
             .into_iter()
             .next()
-            .expect("Parsed response should not be empty. ")
+            .ok_or_else(|| eyre::eyre!("Embedding response contained no vectors"))?
             .embedding;
 
         info!("Embedding successfully generated! took {} ms", global_start.elapsed().as_millis());
@@ -215,7 +250,7 @@ impl OpenAIClient {
 
 struct EmbeddingRequest<'a> {
     client: &'a Client,
-    token: &'a SecretBox<str>,
+    token: Option<&'a SecretString>,
     request: &'a RequestBody,
     endpoint_url: &'a str,
 }
@@ -247,9 +282,12 @@ fn request_embeddings(call: EmbeddingCall<'_>) -> Result<Response, EmbeddingErro
         std::thread::sleep(Duration::from_millis(base_delay + jittered_delay));
     }
 
-    let response =
-        client.post(endpoint_url).bearer_auth(token.expose_secret()).json(body).send()?;
+    let mut req_builder = client.post(endpoint_url).json(body);
+    if let Some(token) = token {
+        req_builder = req_builder.bearer_auth(token.expose_secret());
+    }
 
+    let response = req_builder.send()?;
     let status = response.status();
 
     match status.as_u16() {
@@ -272,33 +310,27 @@ fn request_embeddings(call: EmbeddingCall<'_>) -> Result<Response, EmbeddingErro
         }
         _ => {
             let error =
-                response.error_for_status_ref().expect_err("Deberia poder obtener el error");
+                response.error_for_status_ref().expect_err("non-2xx response must produce error");
 
             let err_body = response.text().unwrap_or_else(|_| "No response body".to_string());
-
-            let error_msg = format!("{status} -> {err_body}",);
+            let error_msg = format!("{status} -> {err_body}");
 
             Err(EmbeddingError::RequestError(error, error_msg))
         }
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum EncodingFormat {
-    Float,
-}
-
 #[derive(Serialize, Deserialize, Debug)]
 pub struct ResponseBody {
     #[serde(rename = "data")]
     pub embeddings: Vec<EmbeddingObject>,
-    // pub usage: TokenUsage,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct EmbeddingObject {
-    embedding: Vec<f32>,
+    #[serde(default)]
+    pub index: Option<usize>,
+    pub embedding: Vec<f32>,
 }
 
 impl EmbeddingObject {
@@ -313,8 +345,10 @@ impl EmbeddingObject {
 pub struct RequestBody {
     pub input: Vec<String>,
     pub model: String,
-    pub encoding_format: Option<EncodingFormat>,
-    pub dimensions: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoding_format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dimensions: Option<usize>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -331,19 +365,4 @@ impl From<reqwest::Error> for EmbeddingError {
     fn from(err: reqwest::Error) -> Self {
         EmbeddingError::RequestError(err, String::default())
     }
-}
-
-// TODO: Implementar las interfaces para poder realizar batch requests y ahorrar gastos.
-// pub async fn batch_embed(input: [&str]) -> eyre::Result<Vec<Vec<f32>>> {
-// }
-
-#[cfg(test)]
-mod tests {
-    // use super::*;
-
-    // #[test]
-    // fn it_works() {
-    //     let result = add(2, 2);
-    //     assert_eq!(result, 4);
-    // }
 }

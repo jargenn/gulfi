@@ -15,10 +15,21 @@ pub struct DatabaseSettings {
     pub path: PathBuf,
 }
 
+fn default_embedding_model() -> String {
+    crate::ingest::DEFAULT_EMBEDDING_MODEL.to_owned()
+}
+
 #[derive(Deserialize, Debug, Clone)]
 pub struct EmbeddingProviderSettings {
     pub endpoint_url: String,
-    pub auth_token: SecretString,
+    #[serde(default)]
+    pub auth_token: Option<SecretString>,
+    #[serde(default = "default_embedding_model")]
+    pub model: String,
+    #[serde(default)]
+    pub dimensions: Option<usize>,
+    #[serde(default)]
+    pub encoding_format: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone)]

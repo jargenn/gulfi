@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use csv::ReaderBuilder;
 use eyre::{Result, WrapErr, bail, eyre};
-use crate::embeddings::OpenAIClient;
+use crate::embeddings::EmbeddingClient;
 use crate::types::embedding_events::EmbeddingEvent;
 use rusqlite::{Connection, params_from_iter};
 use serde::{Deserialize, Serialize};
@@ -369,7 +369,7 @@ pub fn update_vec_data(
     base_delay_ms: u64,
     chunk_size: usize,
     concurrency: usize,
-    client: &OpenAIClient,
+    client: &EmbeddingClient,
     progress: Option<&Sender<IngestEvent>>,
 ) -> Result<SyncStatistics> {
     let doc_name = &doc.name;
@@ -486,6 +486,7 @@ pub fn update_vec_data(
     let insert_sql =
         format!("INSERT INTO vec_{doc_name}(row_id, vec_input_embedding) VALUES (?, ?)");
 
+    let mut expected_dim = client.dimensions;
     let mut total_inserted = 0usize;
     let mut acc_time_ms = 0u128;
     let mut succeeded_chunks = 0usize;
@@ -499,11 +500,15 @@ pub fn update_vec_data(
                 {
                     let mut stmt = tx.prepare_cached(&insert_sql)?;
                     for (id, embedding) in payload {
-                        if embedding.len() != DIMENSION {
-                            bail!(
-                                "Embedding dimension mismatch for row {id}: expected {DIMENSION}, got {}",
-                                embedding.len()
-                            );
+                        if let Some(dim) = expected_dim {
+                            if embedding.len() != dim {
+                                bail!(
+                                    "Embedding dimension mismatch for row {id}: expected {dim}, got {}",
+                                    embedding.len()
+                                );
+                            }
+                        } else if !embedding.is_empty() {
+                            expected_dim = Some(embedding.len());
                         }
                         let bytes = crate::vector::encode_f32_le(&embedding);
                         insertions += stmt

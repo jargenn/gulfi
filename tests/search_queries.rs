@@ -9,7 +9,7 @@ use gulfi::ingest::{
     DIMENSION, Filetype, IngestOptions, IngestSource, IngestStrategy, MEMORY_DB_PATH, NamedBytes,
     ensure_catalog_table, ingest, open_connection,
 };
-use gulfi::embeddings::OpenAIClient;
+use gulfi::embeddings::EmbeddingClient;
 use gulfi::query::{Filter, FilterOp, Query};
 use gulfi::server::{
     search::{StreamSearch, build_fts_match_expr, execute_search},
@@ -200,7 +200,13 @@ async fn test_http_search_sse_with_structured_filters_and_matching_metadata() {
     .expect("ingest");
 
     let state = ServerState {
-        embeddings_provider: OpenAIClient::new("unused".into(), "http://127.0.0.1:1".into()),
+        embeddings_provider: EmbeddingClient::new(
+            "http://127.0.0.1:1".into(),
+            "test-model".into(),
+            None,
+            None,
+            None,
+        ),
         db: Arc::new(Mutex::new(conn)),
         embeddings_cache: Cache::builder().time_to_live(Duration::from_secs(60)).build(),
     };
@@ -293,7 +299,13 @@ async fn test_invalid_filters_json_reports_field_path() {
     .expect("ingest");
 
     let state = ServerState {
-        embeddings_provider: OpenAIClient::new("unused".into(), "http://127.0.0.1:1".into()),
+        embeddings_provider: EmbeddingClient::new(
+            "http://127.0.0.1:1".into(),
+            "test-model".into(),
+            None,
+            None,
+            None,
+        ),
         db: Arc::new(Mutex::new(conn)),
         embeddings_cache: Cache::builder().time_to_live(Duration::from_secs(60)).build(),
     };

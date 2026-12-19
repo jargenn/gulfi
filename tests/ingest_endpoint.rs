@@ -6,7 +6,7 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use gulfi::ingest::{Document, IngestReport, ensure_catalog_table, open_connection};
-use gulfi::embeddings::OpenAIClient;
+use gulfi::embeddings::EmbeddingClient;
 use gulfi::server::startup::{ServerState, build_router};
 use http_body_util::BodyExt;
 use moka::future::Cache;
@@ -18,7 +18,13 @@ fn test_state() -> (ServerState, std::path::PathBuf) {
     let conn = open_connection(&db_path).expect("conn");
     ensure_catalog_table(&conn).expect("catalog table");
     let state = ServerState {
-        embeddings_provider: OpenAIClient::new("test-key".into(), "http://127.0.0.1:1".into()),
+        embeddings_provider: EmbeddingClient::new(
+            "http://127.0.0.1:1".into(),
+            "test-model".into(),
+            None,
+            None,
+            None,
+        ),
         db: Arc::new(Mutex::new(conn)),
         embeddings_cache: Cache::builder().time_to_live(Duration::from_secs(60)).build(),
     };

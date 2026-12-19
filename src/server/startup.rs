@@ -10,12 +10,11 @@ use axum::{
 use color_eyre::owo_colors::OwoColorize;
 use eyre::Result;
 use crate::ingest::{ensure_catalog_table, open_connection};
-use crate::embeddings::OpenAIClient;
+use crate::embeddings::EmbeddingClient;
 use http::{Method, StatusCode};
 use moka::future::Cache;
 use reqwest::Client;
 use rusqlite::Connection;
-use secrecy::ExposeSecret;
 use std::io;
 use std::{
     net::IpAddr,
@@ -45,7 +44,7 @@ use crate::types::SearchStrategy;
 
 #[derive(Debug, Clone)]
 pub struct ServerState {
-    pub embeddings_provider: OpenAIClient,
+    pub embeddings_provider: EmbeddingClient,
     pub db: Arc<Mutex<Connection>>,
     pub embeddings_cache: Cache<String, Arc<Vec<f32>>>,
 }
@@ -153,11 +152,7 @@ impl Application {
         ensure_catalog_table(&conn)?;
         let db = Arc::new(Mutex::new(conn));
 
-        // TODO: A more generic Client for embeddings
-        let embeddings_provider = OpenAIClient::new(
-            configuration.embedding_provider.auth_token.clone().expose_secret().to_string(),
-            configuration.embedding_provider.endpoint_url.clone(),
-        );
+        let embeddings_provider = EmbeddingClient::from_settings(&configuration.embedding_provider);
 
         let address =
             format!("{}:{}", configuration.app_settings.host, configuration.app_settings.port);

@@ -7,7 +7,7 @@ use gulfi::ingest::{
     delete_document, document_exists, get_document, ingest, list_documents, open_connection,
     update_fts_data, update_vec_data,
 };
-use gulfi::embeddings::OpenAIClient;
+use gulfi::embeddings::EmbeddingClient;
 use gulfi::vector::encode_f32_le;
 
 fn unique_temp_dir(prefix: &str) -> PathBuf {
@@ -296,7 +296,8 @@ fn test_fts_rebuild_and_vec_idempotency() {
     .expect("insert dummy embedding");
 
     // Running update_vec_data with a dummy OpenAI client must make 0 HTTP calls and return 0 inserted
-    let dummy_client = OpenAIClient::new("unused".into(), "http://127.0.0.1:1".into());
+    let dummy_client =
+        EmbeddingClient::new("http://127.0.0.1:1".into(), "test-model".into(), None, None, None);
     let stats = update_vec_data(&mut conn, &report.document, 100, 16, 2, &dummy_client, None)
         .expect("idempotent vec sync should skip already-embedded and empty rows");
 

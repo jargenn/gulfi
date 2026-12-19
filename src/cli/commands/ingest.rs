@@ -10,10 +10,9 @@ use crate::ingest::{
     IngestEvent, IngestOptions, IngestReport, IngestSource, IngestStrategy, MEMORY_DB_PATH,
     ingest as run_ingest, open_connection,
 };
-use crate::embeddings::OpenAIClient;
+use crate::embeddings::EmbeddingClient;
 use crate::server::configuration::get_configuration;
 use crate::types::embedding_events::{EmbeddingEvent, EmbeddingEventKind};
-use secrecy::ExposeSecret;
 
 use crate::cli::CliError;
 use crate::cli::osc7501::ProgramStatus;
@@ -39,10 +38,7 @@ pub fn handle<P: AsRef<Path>>(
 
     let client = if matches!(options.strategy, IngestStrategy::Vector | IngestStrategy::All) {
         let configuration = get_configuration()?;
-        Some(OpenAIClient::new(
-            configuration.embedding_provider.auth_token.expose_secret().to_string(),
-            configuration.embedding_provider.endpoint_url,
-        ))
+        Some(EmbeddingClient::from_settings(&configuration.embedding_provider))
     } else {
         None
     };

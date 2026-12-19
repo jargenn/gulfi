@@ -15,6 +15,9 @@ app_settings:
 embedding_provider:
     endpoint_url: "https://api.openai.com/v1/embeddings"
     auth_token: "your-secret-token-here"
+    model: "text-embedding-3-small"
+    dimensions: 1536
+    encoding_format: "float"
 db_settings:
     path: "./gulfi.db"
 "#;
