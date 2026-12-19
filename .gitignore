@@ -12,6 +12,7 @@ gulfi.db
 /datasources
 meta.json
 /release
+/tnea
 /backups
 
 # pnpm / Node
