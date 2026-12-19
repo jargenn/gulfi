@@ -1,4 +1,3 @@
-use gulfi_ingest::Document;
 use gulfi_server::{
     configuration::{Settings, get_configuration},
     startup::run_server,
@@ -29,6 +28,7 @@ impl ServerOverrides {
             pool_size,
         }
     }
+
     pub fn apply_to_config(self, config: &mut Settings) {
         if let Some(pool_size) = self.pool_size {
             config.db_settings.pool_size = pool_size;
@@ -49,7 +49,6 @@ pub fn start_server(
     overrides: ServerOverrides,
     open: bool,
     telemetry: bool,
-    documents: Vec<Document>,
 ) -> Result<(), CliError> {
     let start = Instant::now();
 
@@ -60,7 +59,7 @@ pub fn start_server(
     init_subscriber(subscriber);
     let rt = tokio::runtime::Runtime::new()?;
 
-    rt.block_on(run_server(configuration, start, documents, open))?;
+    rt.block_on(run_server(configuration, start, open))?;
 
     Ok(())
 }

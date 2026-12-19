@@ -25,19 +25,20 @@ pub async fn historial_summary(
     Path(doc): Path<String>,
     State(app): State<ServerState>,
 ) -> eyre::Result<Json<Vec<HistorialView>>, HttpError> {
-    let doc_exists = { app.documents.iter().any(|document| document.name == doc) };
+    let conn = {
+        let acquire_span = info_span!("conn.acquiring");
+        let _guard = acquire_span.enter();
+        app.pool.acquire().await?
+    };
+
+    let doc_exists =
+        gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
 
     if !doc_exists {
         return Err(HttpError::MissingDocument {
             msg: format!("Document '{doc}' doesn't exists."),
         });
     }
-
-    let conn = {
-        let acquire_span = info_span!("conn.acquiring");
-        let _guard = acquire_span.enter();
-        app.pool.acquire().await?
-    };
 
     let result = get_historial(
         &conn,
@@ -62,19 +63,20 @@ pub async fn historial_detailed(
     Path(doc): Path<String>,
     State(app): State<ServerState>,
 ) -> eyre::Result<Json<Vec<HistorialFullView>>, HttpError> {
-    let doc_exists = { app.documents.iter().any(|document| document.name == doc) };
+    let conn = {
+        let acquire_span = info_span!("conn.acquiring");
+        let _guard = acquire_span.enter();
+        app.pool.acquire().await?
+    };
+
+    let doc_exists =
+        gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
 
     if !doc_exists {
         return Err(HttpError::MissingDocument {
             msg: format!("Document '{doc}' doesn't exists."),
         });
     }
-
-    let conn = {
-        let acquire_span = info_span!("conn.acquiring");
-        let _guard = acquire_span.enter();
-        app.pool.acquire().await?
-    };
 
     let result = get_historial(
         &conn,
@@ -132,19 +134,20 @@ pub async fn delete_historial(
     State(app): State<ServerState>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Result<StatusCode, HttpError> {
-    let doc_exists = { app.documents.iter().any(|document| document.name == doc) };
+    let conn = {
+        let acquire_span = info_span!("conn.acquiring");
+        let _guard = acquire_span.enter();
+        app.pool.acquire().await?
+    };
+
+    let doc_exists =
+        gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
 
     if !doc_exists {
         return Err(HttpError::MissingDocument {
             msg: format!("Document '{doc}' doesn't exists."),
         });
     }
-
-    let conn = {
-        let acquire_span = info_span!("conn.acquiring");
-        let _guard = acquire_span.enter();
-        app.pool.acquire().await?
-    };
 
     let mut statement = conn.prepare("delete from historial where query = ? and doc = ?")?;
 

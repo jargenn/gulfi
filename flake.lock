@@ -3,11 +3,11 @@
     "advisory-db": {
       "flake": false,
       "locked": {
-        "lastModified": 1796979460,
-        "narHash": "sha256-1nBPHXMchNYrQX0EwFAdd0ZdLuZ91HTxK9i4hWu8DMU=",
+        "lastModified": 1797513823,
+        "narHash": "sha256-leyZ4biMtMFJr5g7a/G61kBUbLI8ArlLPseIGDVUOeE=",
         "owner": "rustsec",
         "repo": "advisory-db",
-        "rev": "9af89d8dc6de67777f9d58b78106c8add835ea2b",
+        "rev": "79da0be5562ad9d0ef2455b2ec0144c376375db4",
         "type": "github"
       },
       "original": {
@@ -18,11 +18,11 @@
     },
     "crane": {
       "locked": {
-        "lastModified": 1796168165,
-        "narHash": "sha256-YWX0RjFUUEPLpV0YAtHc9YNWkcR8Y7RDJ97E5Dmo5gE=",
+        "lastModified": 1797383977,
+        "narHash": "sha256-u1XjFo2JhkMnUTMTEdR1GiI5LOnFJf24fobt1D9U9OQ=",
         "owner": "ipetkov",
         "repo": "crane",
-        "rev": "5b11710bb76ad7a97764dc630775a89d34d8c019",
+        "rev": "d998cece3aa3e1b6bbb405f361af53b7e3682406",
         "type": "github"
       },
       "original": {
@@ -49,18 +49,40 @@
         "type": "github"
       }
     },
+    "lautaro": {
+      "inputs": {
+        "flake-parts": "flake-parts",
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "treefmt-nix": "treefmt-nix"
+      },
+      "locked": {
+        "lastModified": 1797541436,
+        "narHash": "sha256-I+KmmeWc8qwS1D8hxi09v39zapjakJUnmwbyHTCGkFs=",
+        "owner": "jargenn",
+        "repo": "nix-devshell",
+        "rev": "0db9eeed61261e85020e747ffc83c49b2b4ccd6a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "jargenn",
+        "repo": "nix-devshell",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1796799557,
-        "narHash": "sha256-rrW2cA6jM5VYd2NOOsqf+MhcY+SbEPWKqzGN5HQ7pIY=",
+        "lastModified": 1797460341,
+        "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
         "owner": "nixos",
         "repo": "nixpkgs",
-        "rev": "1a679097240bd2402722c2ee3340320ee9b770c5",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
         "type": "github"
       },
       "original": {
         "owner": "nixos",
-        "ref": "nixos-26.05",
+        "ref": "nixos-unstable",
         "repo": "nixpkgs",
         "type": "github"
       }
@@ -85,31 +107,31 @@
         "advisory-db": "advisory-db",
         "crane": "crane",
         "flake-parts": [
-          "tanko",
+          "lautaro",
           "flake-parts"
         ],
-        "nixpkgs": "nixpkgs",
-        "tanko": "tanko"
+        "lautaro": "lautaro",
+        "nixpkgs": "nixpkgs"
       }
     },
-    "tanko": {
+    "treefmt-nix": {
       "inputs": {
-        "flake-parts": "flake-parts",
         "nixpkgs": [
+          "lautaro",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1789514542,
-        "narHash": "sha256-0MYdT5S2W1T18ERik5CU5KIzvgltQOmXUsE3cy1ENMw=",
-        "owner": "TankoSW",
-        "repo": "nix-devshell",
-        "rev": "f9684301b8a04229fa625ca5680eed3acbb6e5bb",
+        "lastModified": 1796678579,
+        "narHash": "sha256-2Q/NnIZQfZPvRPTXRUA0+3CCPJ8MvgqtYmSM3Q+wz0s=",
+        "owner": "numtide",
+        "repo": "treefmt-nix",
+        "rev": "a6b1779a5e91ce6f4533c1dba3317c5f2d71510a",
         "type": "github"
       },
       "original": {
-        "owner": "TankoSW",
-        "repo": "nix-devshell",
+        "owner": "numtide",
+        "repo": "treefmt-nix",
         "type": "github"
       }
     }

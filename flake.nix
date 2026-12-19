@@ -1,13 +1,13 @@
 {
-  description = "gulfi flake";
+  description = "Rust project";
 
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
 
-    flake-parts.follows = "tanko/flake-parts";
+    flake-parts.follows = "lautaro/flake-parts";
 
-    tanko = {
-      url = "github:TankoSW/nix-devshell";
+    lautaro = {
+      url = "github:jargenn/nix-devshell";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -22,7 +22,7 @@
   outputs =
     inputs@{
       flake-parts,
-      tanko,
+      lautaro,
       crane,
       advisory-db,
       ...
@@ -36,7 +36,7 @@
         "aarch64-darwin"
       ];
 
-      imports = with tanko.flakeModules; [
+      imports = with lautaro.flakeModules; [
         base
         rust
       ];
@@ -46,129 +46,57 @@
         let
           craneLib = crane.mkLib pkgs;
 
-          src = pkgs.lib.fileset.toSource {
-            root = ./.;
-            fileset = pkgs.lib.fileset.unions [
-              (craneLib.fileset.commonCargoSources ./.)
-              # (pkgs.lib.fileset.maybeMissing ./migrations)
-              # (pkgs.lib.fileset.maybeMissing ./crates/http/templates)
-              # (pkgs.lib.fileset.maybeMissing ./.sqlx)
-            ];
-          };
+          src = craneLib.cleanCargoSource ./.;
 
           commonArgs = {
             inherit src;
-            cargoExtraArgs = "--package oz --bin oz";
             strictDeps = true;
-            env.SQLX_OFFLINE = true;
-            nativeBuildInputs = [ pkgs.cacert ];
-            env.NIX_SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
           };
 
-          stableWorkspacePackage =
-            (builtins.removeAttrs
-              (builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package
-              [ "version" ])
-            // {
-              version = "0.0.0";
-            };
+          cargoArtifacts = craneLib.buildDepsOnly commonArgs;
 
-          stableWorkspacePackageToml = (pkgs.formats.toml { }).generate "workspace-package.toml" {
-            workspace.package = stableWorkspacePackage;
-          };
-
-          dependencyDummySrc = craneLib.mkDummySrc (
-            commonArgs
-            // {
-              # Workspace package versions don't change the external dependency
-              # graph. Drop the version from Crane's dummy manifests and insert
-              # a stable value so release bumps can reuse the dependency build.
-              cleanCargoTomlFilter = path:
-                craneLib.filters.cargoTomlDefault path
-                && path != [ "workspace" "package" ];
-              extraDummyScript = ''
-                chmod u+w "$out/Cargo.toml"
-                cat ${stableWorkspacePackageToml} >> "$out/Cargo.toml"
-              '';
-            }
-          );
-
-          cargoArtifacts = craneLib.buildDepsOnly (
-            builtins.removeAttrs commonArgs [ "src" ]
-            // {
-              dummySrc = dependencyDummySrc;
-              pname = "oz";
-              version = "0.0.0";
-            }
-          );
-
-          app = craneLib.buildPackage (
+          package = craneLib.buildPackage (
             commonArgs
             // {
               inherit cargoArtifacts;
-              doCheck = false;
             }
           );
-
-          # imageRoot = pkgs.runCommand "image-root" { } ''
-          #   mkdir -p $out/bin
-          #   mkdir -p $out/configuration
-          #   ln -s ${app}/bin/oz $out/bin/oz
-          #   cp -r ${./configuration}/. $out/configuration/
-          # '';
-
-          # dockerImage = pkgs.dockerTools.buildImage {
-          #   name = "oz";
-          #   tag = "latest";
-
-          #   copyToRoot = imageRoot;
-
-          #   config = {
-          #     Cmd = [
-          #       "/bin/oz"
-          #       "serve"
-          #     ];
-          #     WorkingDir = "/";
-          #     Env = [
-          #       "APP_ENV=prod"
-          #     ];
-          #   };
-          # };
-
-          docInputs = [
-            pkgs.mdbook
-            pkgs.mdbook-mermaid
-            pkgs.tbls
-            pkgs.pnpm
-            pkgs.pgweb
-          ];
-
         in
         {
-          packages = {
-            default = app;
-            dependencies = cargoArtifacts;
-            # docker = dockerImage;
-          };
+          packages.default = package;
 
           checks = {
-            package = app;
+            inherit package;
 
-            machete =
-              pkgs.runCommand "cargo-machete"
-                {
-                  inherit src;
-                  nativeBuildInputs = [ pkgs.cargo-machete ];
-                }
-                ''
-                  cd $src
-                  cargo-machete
-                  touch $out
-                '';
+            fmt = craneLib.cargoFmt {
+              inherit src;
+            };
+
+            clippy = craneLib.cargoClippy (
+              commonArgs
+              // {
+                inherit cargoArtifacts;
+                cargoClippyExtraArgs = "--all-targets -- --deny warnings";
+              }
+            );
+
+            doc = craneLib.cargoDoc (
+              commonArgs
+              // {
+                inherit cargoArtifacts;
+                env.RUSTDOCFLAGS = "--deny warnings";
+              }
+            );
+
+            nextest = craneLib.cargoNextest (
+              commonArgs
+              // {
+                inherit cargoArtifacts;
+              }
+            );
 
             audit = craneLib.cargoAudit {
               inherit src advisory-db;
-              cargoAuditExtraArgs = "--ignore yanked --ignore RUSTSEC-2026-0235";
             };
 
             deny = craneLib.cargoDeny {
@@ -182,33 +110,21 @@
               rust
             ];
 
-            packages =
-              with pkgs;
-              [
-                cargo-nextest
-                cargo-llvm-cov
-                cargo-semver-checks
-                cargo-audit
-                cargo-machete
-                cargo-deny
-                cargo-insta
-                just
-                rust-analyzer
-                glib
-                libsecret
-                pnpm
-                sccache
-              ]
-              ++ docInputs;
-
-            RUST_BACKTRACE = 1;
-            RUST_LOG = "debug";
+            packages = with pkgs; [
+              cargo-expand
+              cargo-nextest
+              cargo-audit
+              cargo-deny
+              cargo-edit
+              cargo-watch
+              cargo-outdated
+              hyperfine
+            ];
 
             shellHook = ''
-              export RUSTC_WRAPPER="${pkgs.sccache}/bin/sccache"
+              export CARGO_HOME="$PWD/.cargo"
             '';
           };
-
         };
     };
 }

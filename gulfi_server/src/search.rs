@@ -99,20 +99,19 @@ async fn prepare_search(
     state: &ServerState,
     params: &SearchParams,
 ) -> Result<StreamSearch, HttpError> {
-    let document = state
-        .documents
-        .iter()
-        .find(|x| x.name.eq_ignore_ascii_case(&params.document))
+    let conn = state.pool.acquire().await?;
+    let document = gulfi_ingest::get_document(&conn, &params.document)
+        .map_err(HttpError::from_report)?
         .ok_or_else(|| {
             HttpError::missing_document(format!("Document {} not found", params.document))
         })?;
 
     let query = Query::parse(&format!("query: {}", params.search_str)).map_err(HttpError::from)?;
 
-    validate_query_constraints(document, &query)?;
+    validate_query_constraints(&document, &query)?;
 
     Ok(StreamSearch {
-        document: document.clone(),
+        document,
         query,
         strategy: params.strategy,
         k_neighbors: params.k_neighbors,

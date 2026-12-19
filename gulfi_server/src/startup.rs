@@ -2,12 +2,10 @@ use axum::{
     BoxError, Extension, Router, body::Body, error_handling::HandleErrorLayer, http::Request,
     routing::get, serve::Serve,
 };
-use gulfi_ingest::Document;
-use reqwest::Client;
-
 use color_eyre::owo_colors::OwoColorize;
 use eyre::Result;
-use gulfi_ingest::{pool::AsyncConnectionPool, spawn_vec_connection};
+use gulfi_ingest::{ensure_catalog_table, pool::AsyncConnectionPool, spawn_vec_connection};
+use reqwest::Client;
 use gulfi_openai::OpenAIClient;
 use http::{Method, StatusCode};
 use moka::future::Cache;
@@ -42,7 +40,6 @@ use gulfi_types::SearchStrategy;
 
 #[derive(Debug, Clone)]
 pub struct ServerState {
-    pub documents: Vec<Document>,
     pub writer: UnboundedSender<WriteJob>,
     pub embeddings_provider: OpenAIClient,
     pub pool: AsyncConnectionPool,
@@ -133,10 +130,15 @@ impl Application {
     /// # Panics
     /// It panics if it's not able to get a port for the given address.
     ///
-    pub async fn build(configuration: &Settings, documents: Vec<Document>) -> Result<Self> {
+    pub async fn build(configuration: &Settings) -> Result<Self> {
         let pool_size = configuration.db_settings.pool_size;
         let db_path = configuration.db_settings.path.clone();
         let pool = AsyncConnectionPool::new(pool_size, || spawn_vec_connection(&db_path))?;
+
+        {
+            let conn = pool.acquire().await?;
+            ensure_catalog_table(&conn)?;
+        }
 
         // TODO: A more generic Client for embeddings
         let embeddings_provider = OpenAIClient::new(
@@ -177,7 +179,6 @@ impl Application {
         let writer = spawn_writer_task(&db_path)?;
 
         let state = ServerState {
-            documents,
             writer,
             embeddings_provider,
             pool,
@@ -328,10 +329,9 @@ pub fn build_server(listener: TcpListener, state: ServerState) -> Result<Serve<R
 pub async fn run_server(
     configuration: Settings,
     start: Instant,
-    documents: Vec<Document>,
     open: bool,
 ) -> Result<()> {
-    match Application::build(&configuration, documents).await {
+    match Application::build(&configuration).await {
         Ok(app) => {
             let url = format!("http://{}:{}", app.host(), app.port());
             eprintln!("{:#?}", &configuration);

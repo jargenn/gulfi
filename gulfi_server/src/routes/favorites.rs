@@ -32,19 +32,20 @@ pub async fn favoritos(
     Path(doc): Path<String>,
     State(app): State<ServerState>,
 ) -> Result<Json<serde_json::Value>, HttpError> {
-    let doc_exists = { app.documents.iter().any(|document| document.name == doc) };
+    let conn = {
+        let acquire_span = info_span!("conn.acquiring");
+        let _guard = acquire_span.enter();
+        app.pool.acquire().await?
+    };
+
+    let doc_exists =
+        gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
 
     if !doc_exists {
         return Err(HttpError::MissingDocument {
             msg: format!("Document '{doc}' doesn't exists."),
         });
     }
-
-    let conn = {
-        let acquire_span = info_span!("conn.acquiring");
-        let _guard = acquire_span.enter();
-        app.pool.acquire().await?
-    };
 
     let favoritos = {
         let query_span = info_span!("query.favorites");
@@ -116,19 +117,20 @@ pub async fn add_favoritos(
     State(app): State<ServerState>,
     Json(payload): Json<FavParams>,
 ) -> Result<(StatusCode, String), HttpError> {
-    let doc_exists = { app.documents.iter().any(|document| document.name == doc) };
+    let conn = {
+        let acquire_span = info_span!("conn.acquiring");
+        let _guard = acquire_span.enter();
+        app.pool.acquire().await?
+    };
+
+    let doc_exists =
+        gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
 
     if !doc_exists {
         return Err(HttpError::MissingDocument {
             msg: format!("Document '{doc}' doesn't exists."),
         });
     }
-
-    let conn = {
-        let acquire_span = info_span!("conn.acquiring");
-        let _guard = acquire_span.enter();
-        app.pool.acquire().await?
-    };
 
     let nombre = payload.nombre.replace(|c: char| c.is_whitespace(), "_");
     let data = payload.data.join(", ");
@@ -168,19 +170,20 @@ pub async fn delete_favoritos(
     State(app): State<ServerState>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Result<StatusCode, HttpError> {
-    let doc_exists = { app.documents.iter().any(|document| document.name == doc) };
+    let conn = {
+        let acquire_span = info_span!("conn.acquiring");
+        let _guard = acquire_span.enter();
+        app.pool.acquire().await?
+    };
+
+    let doc_exists =
+        gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
 
     if !doc_exists {
         return Err(HttpError::MissingDocument {
             msg: format!("Document '{doc}' doesn't exists."),
         });
     }
-
-    let conn = {
-        let acquire_span = info_span!("conn.acquiring");
-        let _guard = acquire_span.enter();
-        app.pool.acquire().await?
-    };
 
     let mut statement = conn.prepare("delete from favoritos where nombre = ? and doc = ?")?;
 

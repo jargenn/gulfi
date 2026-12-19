@@ -1,9 +1,25 @@
-use crate::{CliError, helper};
+use std::path::Path;
 
-pub fn add_document() -> Result<(), CliError> {
-    helper::run_new().map_err(Into::into)
+use eyre::eyre;
+use gulfi_ingest::spawn_vec_connection;
+
+use crate::CliError;
+
+pub fn format_delete_success(doc: &str) -> String {
+    format!("  ✓ Deleted document '{doc}' and its tables.")
 }
 
-pub fn delete_document(doc: &str) -> Result<(), CliError> {
-    helper::delete_document(doc).map_err(Into::into)
+pub fn format_delete_not_found(doc: &str) -> String {
+    format!("No document named '{doc}' exists in the database catalog.")
+}
+
+pub fn delete_document<P: AsRef<Path>>(db_path: P, doc: &str) -> Result<(), CliError> {
+    let conn = spawn_vec_connection(db_path)?;
+    let deleted = gulfi_ingest::delete_document(&conn, doc)?;
+    if deleted {
+        eprintln!("{}", format_delete_success(doc));
+        Ok(())
+    } else {
+        Err(CliError::Other(eyre!("{}", format_delete_not_found(doc))))
+    }
 }

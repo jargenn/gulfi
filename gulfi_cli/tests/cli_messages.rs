@@ -1,0 +1,249 @@
+use clap::CommandFactory;
+use expect_test::{Expect, expect};
+use eyre::eyre;
+use gulfi_cli::{
+    Cli, CliError,
+    documents::{format_delete_not_found, format_delete_success},
+    ingest::{format_event, format_summary},
+    list::{format_documents_json, format_documents_pretty},
+};
+use gulfi_ingest::{Document, Field, IngestEvent, IngestReport, SyncStatistics};
+
+fn check(actual: impl ToString, expect: Expect) {
+    let actual = actual.to_string();
+    expect.assert_eq(&actual);
+}
+
+#[test]
+fn ingest_summary_rows_only() {
+    let report = IngestReport {
+        document: Document {
+            name: "candidates".into(),
+            fields: vec![],
+        },
+        files_processed: 1,
+        rows_inserted: 42,
+        fts_synced: None,
+        vec_stats: None,
+        elapsed_ms: 120,
+    };
+
+    check(
+        format_summary(&report),
+        expect![[r#"
+
+  ✓ Ingested document 'candidates' (1 file(s), 42 row(s) inserted in 120 ms)
+"#]],
+    );
+}
+
+#[test]
+fn ingest_summary_with_fts_and_vec() {
+    let report = IngestReport {
+        document: Document {
+            name: "articles".into(),
+            fields: vec![],
+        },
+        files_processed: 3,
+        rows_inserted: 150,
+        fts_synced: Some(150),
+        vec_stats: Some(SyncStatistics {
+            total_inserted: 148,
+            average: 312.5,
+            time_elapsed: 640,
+        }),
+        elapsed_ms: 820,
+    };
+
+    check(
+        format_summary(&report),
+        expect![[r#"
+
+  ✓ Ingested document 'articles' (3 file(s), 150 row(s) inserted in 820 ms)
+    • fts_articles synced (150 entries)
+    • vec_articles synced (148 embeddings in 640 ms, avg 312.5 ms/chunk)
+"#]],
+    );
+}
+
+#[test]
+fn ingest_event_messages() {
+    let events = [
+        IngestEvent::FileProcessed {
+            name: "data/users.csv".into(),
+            rows: 250,
+            elapsed_ms: 18,
+        },
+        IngestEvent::FtsStarted {
+            doc_name: "users".into(),
+        },
+        IngestEvent::FtsCompleted {
+            doc_name: "users".into(),
+            rows: 250,
+            elapsed_ms: 12,
+        },
+        IngestEvent::VecStarted {
+            doc_name: "users".into(),
+            total_rows: 250,
+            chunks: 2,
+            chunk_size: 128,
+        },
+    ];
+
+    let rendered = events
+        .iter()
+        .filter_map(format_event)
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    check(
+        rendered,
+        expect![[r#"
+  • data/users.csv (250 rows in 18 ms)
+  Rebuilding fts_users...
+  ✓ fts_users rebuilt (250 rows in 12 ms)
+  Generating embeddings for users: 250 rows in 2 chunk(s) of up to 128..."#]],
+    );
+}
+
+#[test]
+fn list_empty_catalog() {
+    check(
+        format_documents_pretty(&[]),
+        expect!["No documents found in catalog."],
+    );
+}
+
+#[test]
+fn list_multiple_documents_pretty() {
+    let docs = vec![
+        Document {
+            name: "articles".into(),
+            fields: vec![
+                Field {
+                    name: "slug".into(),
+                    vec_input: false,
+                    unique: true,
+                },
+                Field {
+                    name: "author".into(),
+                    vec_input: false,
+                    unique: false,
+                },
+                Field {
+                    name: "body".into(),
+                    vec_input: true,
+                    unique: false,
+                },
+            ],
+        },
+        Document {
+            name: "notes".into(),
+            fields: vec![Field {
+                name: "text".into(),
+                vec_input: true,
+                unique: false,
+            }],
+        },
+    ];
+
+    check(
+        format_documents_pretty(&docs),
+        expect![[r#"
+articles: slug [unique], author, body [embed]
+notes: text [embed]"#]],
+    );
+}
+
+#[test]
+fn list_documents_json() {
+    let docs = vec![Document {
+        name: "notes".into(),
+        fields: vec![Field {
+            name: "text".into(),
+            vec_input: true,
+            unique: false,
+        }],
+    }];
+
+    check(
+        format_documents_json(&docs).expect("serialize docs"),
+        expect![[r#"[{"name":"notes","fields":[{"name":"text","vec_input":true,"unique":false}]}]"#]],
+    );
+}
+
+#[test]
+fn delete_success_and_not_found_messages() {
+    check(
+        format_delete_success("articles"),
+        expect!["  ✓ Deleted document 'articles' and its tables."],
+    );
+    check(
+        format_delete_not_found("missing_doc"),
+        expect!["No document named 'missing_doc' exists in the database catalog."],
+    );
+}
+
+#[test]
+fn cli_error_tips() {
+    let json_err: serde_json::Error = serde_json::from_str::<serde_json::Value>("{bad}").unwrap_err();
+    check(
+        CliError::JsonError(json_err).format_tip(),
+        expect![[r#"
+💡 JSON error:
+   • JSON syntax error at line 1, column 2
+"#]],
+    );
+
+    let sqlite_err = CliError::SqliteError(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+        None,
+    ));
+    check(
+        sqlite_err.format_tip(),
+        expect![[r#"
+💡 SQLite database error:
+   • Database is locked by another process
+"#]],
+    );
+
+    let other_err = CliError::Other(eyre!("Column 'foo' not found"));
+    check(
+        other_err.format_tip(),
+        expect![[r#"
+💡 Error details: Column 'foo' not found
+"#]],
+    );
+}
+
+#[test]
+fn ingest_subcommand_help() {
+    let mut cmd = Cli::command();
+    let sub = cmd
+        .find_subcommand_mut("ingest")
+        .expect("ingest subcommand should exist");
+    let help = sub.render_help().to_string();
+
+    check(
+        help,
+        expect![[r#"
+Dynamically ingests a CSV/JSON file or directory into SQLite
+
+Usage: ingest [OPTIONS] --embed-cols <EMBED_COLS> <PATH>
+
+Arguments:
+  <PATH>  Path to a CSV/JSON file or a directory containing CSV/JSON files
+
+Options:
+      --embed-cols <EMBED_COLS>    Column names to combine and embed (comma-separated or repeated)
+      --name <NAME>                Optional document/table name (defaults to file stem or directory name)
+      --unique-cols <UNIQUE_COLS>  Optional column names with UNIQUE constraints (comma-separated or repeated)
+      --force                      Drop and recreate existing tables for this document before ingesting
+      --strategy <STRATEGY>        Indexing strategy after loading rows: none, fts, vector, or all [default: fts] [possible values: none, fts, vector, all]
+      --base-delay <BASE_DELAY>    Base delay (in seconds) for exponential backoff on OpenAI rate limits [default: 2]
+      --chunk-size <CHUNK_SIZE>    Number of rows per OpenAI embedding request [default: 1024]
+      --concurrency <CONCURRENCY>  Maximum number of concurrent OpenAI embedding requests [default: 4]
+  -h, --help                       Print help
+"#]],
+    );
+}
