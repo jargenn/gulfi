@@ -52,7 +52,9 @@ pub fn start_server(
 
     let subscriber = get_subscriber(&configuration, "info".into(), telemetry);
     init_subscriber(subscriber);
-    let rt = tokio::runtime::Runtime::new()?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
 
     rt.block_on(run_server(configuration, start, open))?;
 
