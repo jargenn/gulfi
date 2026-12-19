@@ -20,3 +20,7 @@ node_modules/
 pnpm-debug.log*
 .pnpm-debug.log*
 
+# Built frontend assets
+/static/*
+!/static/.gitkeep
+
