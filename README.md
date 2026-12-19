@@ -1,45 +1,31 @@
-# Gulfi 🔍
+# Gulfi
 
-<div align="center">
+A lightweight, single-binary local search engine backed by SQLite (`FTS5` + `sqlite-vec`).
 
-![Status: Beta](https://img.shields.io/badge/status-beta%20but%20usable-brightgreen)
+> **Work in progress** — Gulfi is actively evolving and interfaces may change.
 
-**Lightweight web search server backed by SQLite**
+## What Gulfi Aims to Be
 
-[Features](#features) • [Installation](#installation) • [Usage](#usage)
+Gulfi is built for **single-user, local hybrid search over arbitrary CSV and JSON datasets** without pre-declaring schemas:
 
-</div>
+- **Dynamic ingestion**: Point `gulfi ingest` (or `POST /api/ingest`) at any `.csv`/`.json` file or directory, choose which columns to embed, and Gulfi infers the schema, stores it in an in-DB catalog, and builds `FTS5` and `vec0` tables automatically.
+- **Exact & hybrid search**: Combine full-text search (`FTS5`) and vector similarity (`sqlite-vec`) via Reciprocal Rank Fusion (`RRF`), with flexible dynamic filtering (`:`, `=`, `!=`, `>`, `>=`, `<`, `<=`) over any ingested column.
+- **CLI, HTTP API, and REPL**: Query data over streaming SSE (`GET /api/search`), manage datasets from the CLI or HTTP endpoints, and (upcoming) explore datasets interactively from a terminal REPL with formatted tables and rich DSL diagnostics.
+- **Simple local architecture**: One Rust binary, one SQLite database file, single-threaded server runtime, and OSC 7501 terminal status reporting for long-running operations.
 
----
-
-> ⚠️ **Beta**  
-> Gulfi is under active development. APIs and behavior may change.
-
-## Overview
-
-Gulfi is a small, self-hosted web server that provides search capabilities over structured data stored in SQLite.  
-It is designed to be simple to deploy, fast to query, and easy to integrate into existing systems.
-
-At its core, Gulfi focuses on **exact and hybrid search over local datasets**, with a future-facing design that will support a dedicated search DSL.
-
-## Features
-
-- HTTP API for querying structured data
-- SQLite-backed storage
-- Full-text search via `fts5`
-- Single static binary
-- Designed for local and self-hosted usage
-
-## Installation
-
-### Prerequisites
-
-- Rust 1.78.0+
-- Git
-
-### Build from source
+## Quick Start
 
 ```bash
-git clone https://github.com/lauacosta/gulfi.git
-cd gulfi
-cargo build --release
+# Ingest a CSV/JSON file or directory
+gulfi ingest ./path/to/data.csv --embed-cols title,body --strategy fts
+
+# List cataloged documents
+gulfi list
+
+# Start the local HTTP server
+gulfi serve
+```
+
+## License
+
+GPL-3.0 — see [LICENSE](LICENSE).
