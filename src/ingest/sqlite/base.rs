@@ -289,7 +289,16 @@ fn ingest_json(
     vec_fields: &[&str],
 ) -> Result<usize> {
     let reader = input.open_reader()?;
-    let data: Vec<serde_json::Value> = serde_json::from_reader(reader)?;
+    let mut de = serde_json::Deserializer::from_reader(reader);
+    let data: Vec<serde_json::Value> =
+        serde_path_to_error::deserialize(&mut de).map_err(|e| {
+            eyre!(
+                "Failed to parse JSON input '{}' at '{}': {}",
+                input.label(),
+                e.path(),
+                e.inner()
+            )
+        })?;
 
     let tx = conn.transaction()?;
     let mut inserted = 0usize;

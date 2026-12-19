@@ -67,7 +67,14 @@ pub fn list_documents(conn: &Connection) -> Result<Vec<Document>> {
     let mut docs = Vec::new();
     for row in rows {
         let (name, fields_json) = row?;
-        let fields = serde_json::from_str(&fields_json)?;
+        let mut de = serde_json::Deserializer::from_str(&fields_json);
+        let fields = serde_path_to_error::deserialize(&mut de).map_err(|e| {
+            eyre::eyre!(
+                "Corrupt catalog schema for '{name}' at '{}': {}",
+                e.path(),
+                e.inner()
+            )
+        })?;
         docs.push(Document { name, fields });
     }
 
@@ -84,7 +91,14 @@ pub fn get_document(conn: &Connection, name: &str) -> Result<Option<Document>> {
 
     match row {
         Some((doc_name, fields_json)) => {
-            let fields = serde_json::from_str(&fields_json)?;
+            let mut de = serde_json::Deserializer::from_str(&fields_json);
+            let fields = serde_path_to_error::deserialize(&mut de).map_err(|e| {
+                eyre::eyre!(
+                    "Corrupt catalog schema for '{doc_name}' at '{}': {}",
+                    e.path(),
+                    e.inner()
+                )
+            })?;
             Ok(Some(Document { name: doc_name, fields }))
         }
         None => Ok(None),

@@ -276,3 +276,72 @@ async fn test_http_search_sse_with_structured_filters_and_matching_metadata() {
     let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
     let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
 }
+
+#[tokio::test]
+async fn test_invalid_filters_json_reports_field_path() {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
+    let db_path = std::env::temp_dir().join(format!("gulfi_search_bad_filter_{nanos}.db"));
+    let pool = AsyncConnectionPool::new(2, || spawn_vec_connection(&db_path)).expect("pool");
+    {
+        let mut conn = pool.try_acquire().expect("conn");
+        ensure_catalog_table(&conn).expect("catalog");
+        ingest(
+            &mut conn,
+            IngestSource::Bytes(NamedBytes {
+                name: "devs.csv".into(),
+                filetype: Filetype::Csv,
+                data: b"email,bio\na@x.com,Rust\n".to_vec(),
+            }),
+            &IngestOptions {
+                name: Some("devs".into()),
+                embed_cols: vec!["bio".into()],
+                strategy: IngestStrategy::Fts,
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .expect("ingest");
+    }
+
+    let state = ServerState {
+        embeddings_provider: OpenAIClient::new("unused".into(), "http://127.0.0.1:1".into()),
+        pool,
+        embeddings_cache: Cache::builder().time_to_live(Duration::from_secs(60)).build(),
+    };
+    let app = build_router(state).expect("router");
+
+    let qs = serde_urlencoded::to_string([
+        ("document", "devs"),
+        ("query", "rust"),
+        ("strategy", "Fts"),
+        ("peso_fts", "1.0"),
+        ("peso_semantic", "0.0"),
+        ("k", "10"),
+        ("filters", r#"[{"field":"email","op":"bogus","value":"a"}]"#),
+    ])
+    .expect("encode query");
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/search?{qs}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = String::from_utf8(resp.into_body().collect().await.unwrap().to_bytes().to_vec())
+        .expect("utf8 sse");
+    assert!(
+        body.contains("Invalid 'filters' JSON at '[0].op'"),
+        "expected path '[0].op' in SSE error, got: {body}"
+    );
+
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}

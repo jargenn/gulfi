@@ -132,8 +132,16 @@ async fn prepare_search(
         })?;
 
     let structured_filters: Vec<Filter> = match &params.filters {
-        Some(raw) if !raw.trim().is_empty() => serde_json::from_str(raw)
-            .map_err(|e| HttpError::invalid_input(format!("Invalid 'filters' JSON: {e}")))?,
+        Some(raw) if !raw.trim().is_empty() => {
+            let mut de = serde_json::Deserializer::from_str(raw);
+            serde_path_to_error::deserialize(&mut de).map_err(|e| {
+                HttpError::invalid_input(format!(
+                    "Invalid 'filters' JSON at '{}': {}",
+                    e.path(),
+                    e.inner()
+                ))
+            })?
+        }
         _ => Vec::new(),
     };
 

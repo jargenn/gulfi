@@ -136,7 +136,10 @@ impl OpenAIClient {
             }
         }
 
-        let response: ResponseBody = serde_json::from_slice(&payload)?;
+        let mut de = serde_json::Deserializer::from_slice(&payload);
+        let response: ResponseBody = serde_path_to_error::deserialize(&mut de).map_err(|e| {
+            eyre::eyre!("Failed to parse embeddings response at '{}': {}", e.path(), e.inner())
+        })?;
 
         let elapsed = start.elapsed().as_millis();
         let _ = tx.send(EmbeddingEvent {
