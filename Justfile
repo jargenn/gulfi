@@ -50,5 +50,9 @@ deny:
 audit:
     cargo audit
 
+# Test the default Nix package build
+nix-build:
+    nix build .#default -L
+
 ci: check test udeps audit deny bundle
 

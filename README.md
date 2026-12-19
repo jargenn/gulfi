@@ -26,6 +26,16 @@ gulfi list
 gulfi serve
 ```
 
+## Building from Source
+
+```bash
+# Standard Cargo build
+cargo build --release
+
+# Reproducible build via Nix
+nix build
+```
+
 ## License
 
 GPL-3.0 — see [LICENSE](LICENSE).
