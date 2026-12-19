@@ -106,38 +106,6 @@ impl ConnectionPool {
         }
         result
     }
-
-    /// Check if the pool might be corrupted
-    /// This can happen if connections were lost during drop failures
-    pub fn is_corrupted(&self) -> bool {
-        self.available() < self.capacity()
-    }
-
-    /// Get detailed corruption info
-    pub fn corruption_info(&self) -> Option<CorruptionInfo> {
-        // FIX: This is logic is wrong. I need a way to know if I lost a connection.
-        if self.is_corrupted() {
-            let available = self.available();
-            let capacity = self.capacity();
-
-            Some(CorruptionInfo {
-                expected_connections: capacity,
-                actual_connections: available,
-                missing_connections: capacity.saturating_sub(available),
-            })
-        } else {
-            None
-        }
-    }
-
-    /// Get pool statistics
-    pub fn stats(&self) -> PoolStats {
-        PoolStats {
-            capacity: self.capacity(),
-            available: self.available(),
-            in_use: self.capacity() - self.available(),
-        }
-    }
 }
 
 impl AsRef<Connection> for ConnectionHandle {
@@ -263,16 +231,6 @@ impl AsyncConnectionPool {
     pub fn is_closed(&self) -> bool {
         self.semaphore.is_closed()
     }
-
-    /// Get pool statistics
-    pub fn stats(&self) -> PoolStats {
-        self.pool.stats()
-    }
-
-    /// Get detailed corruption info
-    pub fn corruption_info(&self) -> Option<CorruptionInfo> {
-        self.pool.corruption_info()
-    }
 }
 
 impl AsMut<Connection> for AsyncConnectionHandle {
@@ -316,18 +274,4 @@ impl core::borrow::BorrowMut<Connection> for AsyncConnectionHandle {
     fn borrow_mut(&mut self) -> &mut Connection {
         &mut *self
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct PoolStats {
-    pub capacity: usize,
-    pub available: usize,
-    pub in_use: usize,
-}
-
-#[derive(Debug, Clone)]
-pub struct CorruptionInfo {
-    pub expected_connections: usize,
-    pub actual_connections: usize,
-    pub missing_connections: usize,
 }

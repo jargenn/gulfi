@@ -11,7 +11,6 @@ use gulfi_openai::OpenAIClient;
 use gulfi_server::startup::{ServerState, build_router};
 use http_body_util::BodyExt;
 use moka::future::Cache;
-use tokio::sync::mpsc;
 use tower::ServiceExt;
 
 fn test_state() -> (ServerState, std::path::PathBuf) {
@@ -22,9 +21,7 @@ fn test_state() -> (ServerState, std::path::PathBuf) {
         let conn = pool.try_acquire().expect("conn");
         ensure_catalog_table(&conn).expect("catalog table");
     }
-    let (writer, _rx) = mpsc::unbounded_channel();
     let state = ServerState {
-        writer,
         embeddings_provider: OpenAIClient::new("test-key".into(), "http://127.0.0.1:1".into()),
         pool,
         embeddings_cache: Cache::builder().time_to_live(Duration::from_secs(60)).build(),

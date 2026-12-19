@@ -60,10 +60,3 @@ impl HistorialView {
         Self { id, query }
     }
 }
-
-#[derive(Serialize)]
-pub struct TableView {
-    pub msg: String,
-    pub columns: Vec<String>,
-    pub rows: Vec<Vec<String>>,
-}

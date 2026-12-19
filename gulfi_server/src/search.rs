@@ -469,8 +469,6 @@ enum StreamMessage {
         columns: Vec<String>,
         // total_estimated: Option<usize>,
     },
-    #[serde(rename = "row")]
-    _Row { data: Vec<String> },
     #[serde(rename = "rows")]
     Rows { data: Vec<Vec<String>> },
     #[serde(rename = "complete")]

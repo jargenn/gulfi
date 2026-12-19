@@ -10,7 +10,4 @@ rusqlite.workspace = true
 thiserror.workspace = true
 eyre.workspace = true
 
-[dev-dependencies]
-ts-rs = { version = "11.1.0", features = ["serde-compat", "uuid-impl"] }
-
 

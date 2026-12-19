@@ -17,7 +17,6 @@ reqwest.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 eyre.workspace = true
-ammonia.workspace = true
 
 gulfi_openai = { path = "../gulfi_openai/" }
 gulfi_types = { path = "../gulfi_types/" }

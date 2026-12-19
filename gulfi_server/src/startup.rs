@@ -21,7 +21,6 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::mpsc::UnboundedSender;
 use tower::buffer::BufferLayer;
 use tower_http::{
     compression::CompressionLayer,
@@ -34,7 +33,6 @@ use tower::ServiceBuilder;
 use tower_request_id::RequestIdLayer;
 use tracing::{Instrument, Level, Span, error, info, info_span, instrument};
 
-use crate::bg_tasks::{WriteJob, spawn_writer_task};
 use crate::configuration::Settings;
 use crate::formatter::ColoredOnResponse;
 use crate::routes::{
@@ -45,7 +43,6 @@ use gulfi_types::SearchStrategy;
 
 #[derive(Debug, Clone)]
 pub struct ServerState {
-    pub writer: UnboundedSender<WriteJob>,
     pub embeddings_provider: OpenAIClient,
     pub pool: AsyncConnectionPool,
     pub embeddings_cache: Cache<String, Arc<Vec<f32>>>,
@@ -75,8 +72,6 @@ impl<T> CacheResult<T> {
 pub enum CacheError {
     #[error("Embedding generation failed: {0}")]
     EmbeddingError(String),
-    #[error("Cache operation failed: {0}")]
-    CacheError(String),
 }
 
 impl ServerState {
@@ -170,10 +165,7 @@ impl Application {
         let port =
             listener.local_addr().expect("It should be able to find the locall address").port();
 
-        let writer = spawn_writer_task(&db_path)?;
-
         let state = ServerState {
-            writer,
             embeddings_provider,
             pool,
             embeddings_cache: Cache::builder()

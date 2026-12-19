@@ -284,7 +284,6 @@ fn request_embeddings(call: EmbeddingCall<'_>) -> Result<Response, EmbeddingErro
 #[serde(rename_all = "lowercase")]
 pub enum EncodingFormat {
     Float,
-    Base64,
 }
 
 #[derive(Serialize, Deserialize, Debug)]

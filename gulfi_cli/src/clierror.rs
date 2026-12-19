@@ -12,8 +12,6 @@ pub enum CliError {
     ConfigError(#[from] config::ConfigError),
     #[error("Other: {0}")]
     Other(#[from] eyre::Report),
-    #[error("Password hashing failed: {0}")]
-    HashingError(password_hash::Error),
 }
 
 impl CliError {
@@ -76,9 +74,6 @@ impl CliError {
                     }
                 }
             }
-            CliError::HashingError(error) => {
-                let _ = writeln!(out, "💡 Password hashing failed: {error:?}");
-            }
             CliError::ConfigError(error) => {
                 let _ = writeln!(out, "⚙️  Configuration error occurred:");
                 let _ = writeln!(out, "   • Error details: {error}");
@@ -97,7 +92,7 @@ impl CliError {
 
     pub fn exit_code(&self) -> i32 {
         match self {
-            CliError::JsonError(_) | CliError::HashingError(_) | CliError::ConfigError(_) => 10,
+            CliError::JsonError(_) | CliError::ConfigError(_) => 10,
             CliError::IoError(_) => 11,
             CliError::SqliteError(_) => 12,
             CliError::Other(_) => 99,
@@ -118,11 +113,5 @@ pub trait ExitOnError<T> {
 impl<T> ExitOnError<T> for Result<T, CliError> {
     fn or_exit(self) -> T {
         self.unwrap_or_else(|err| err.exit_with_tips())
-    }
-}
-
-impl From<password_hash::Error> for CliError {
-    fn from(err: password_hash::Error) -> Self {
-        CliError::HashingError(err)
     }
 }
