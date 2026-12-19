@@ -31,11 +31,10 @@ http = "1.1.0"
 rusqlite = { version = "0.35.0", features = ["bundled"] }
 zerocopy = "0.8.5"
 clap = { version = "4.5.20", features = ["derive"] }
-reqwest = { version = "0.12.8", default-features = false, features = ["json", "stream", "rustls-tls", "gzip", "deflate"] }
+reqwest = { version = "0.12.8", default-features = false, features = ["blocking", "json", "stream", "rustls-tls", "gzip", "deflate"] }
 color-eyre = "0.6.3"
 eyre = "0.6.12"
 serde_urlencoded = "0.7.1"
-camino = "1.1.9"
 argon2 = "0.5.3"
 password-hash = { version = "0.5.0", features = ["getrandom"] }
 config = "0.15.11"

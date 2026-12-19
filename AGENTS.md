@@ -8,3 +8,6 @@
 ## Execution Model
 
 - **Do not spawn subagents** (no `invoke_subagent`, `define_subagent`, swarms, or multi-agent workflows). Perform all research, edits, and verification directly in the main agent session.
+
+## Commands
+- Always look first for a Justfile file and check if any recipe there is useful
