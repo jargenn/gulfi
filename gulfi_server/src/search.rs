@@ -206,54 +206,9 @@ fn build_query(
 ) -> Result<(String, Vec<Box<dyn ToSql + Send + Sync>>), HttpError> {
     let result = match search.strategy {
         SearchStrategy::Fts => build_fts_query(search),
-        SearchStrategy::Semantic => build_semantic_query(search, query_emb)?,
         SearchStrategy::ReciprocalRankFusion => build_rrf_query(search, query_emb)?,
     };
     Ok(result)
-}
-
-fn build_semantic_query(
-    search: &StreamSearch,
-    query_emb: Option<Arc<Vec<f32>>>,
-) -> Result<(String, Vec<Box<dyn ToSql + Send + Sync>>), HttpError> {
-    let embedding = query_emb
-        .ok_or_else(|| HttpError::Internal { err: "failed to create embedding".to_owned() })?;
-    let embedding = embedding.as_bytes().to_vec();
-
-    let search_str = {
-        let start = format!("select vec_{}.distance,", search.document.name);
-        let mut fields = String::new();
-
-        for field in &search.document.fields {
-            if !field.vec_input {
-                let _ = write!(fields, " {}.{},", search.document.name, field.name);
-            }
-        }
-
-        let doc_name = search.document.name.clone();
-        format!(
-            "{start} {fields} {doc_name}.vec_input as input, 'vec' as match_type from vec_{doc_name} left join {doc_name} on {doc_name}.id = vec_{doc_name}.row_id"
-        )
-    };
-
-    let (mut conditions, mut binding_values) =
-        build_conditions_owned(search.query.constraints.as_ref());
-
-    conditions.push("k = :k".to_owned());
-    binding_values.push(Box::new(search.k_neighbors));
-
-    conditions.push("vec_input_embedding match :embedding ".to_owned());
-    binding_values.push(Box::new(embedding));
-
-    let where_clause = if conditions.is_empty() {
-        String::new()
-    } else {
-        format!("where {}", conditions.join(" and "))
-    };
-
-    let sql = format!("{search_str} {where_clause}");
-
-    Ok((sql, binding_values))
 }
 
 fn build_fts_query(search: &StreamSearch) -> (String, Vec<Box<dyn ToSql + Send + Sync>>) {

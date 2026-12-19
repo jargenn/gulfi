@@ -84,7 +84,7 @@ impl ServerState {
         span: &Span,
     ) -> Result<CacheResult<Arc<Vec<f32>>>, CacheError> {
         match strategy {
-            SearchStrategy::Semantic | SearchStrategy::ReciprocalRankFusion => {
+            SearchStrategy::ReciprocalRankFusion => {
                 if let Some(cached_embedding) = self.embeddings_cache.get(query).await {
                     span.record("source", "hit");
                     return Ok(CacheResult::Hit(cached_embedding));
