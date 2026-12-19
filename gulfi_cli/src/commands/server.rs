@@ -21,12 +21,7 @@ impl ServerOverrides {
         db_path: Option<PathBuf>,
         pool_size: Option<usize>,
     ) -> Self {
-        Self {
-            interface,
-            port,
-            db_path,
-            pool_size,
-        }
+        Self { interface, port, db_path, pool_size }
     }
 
     pub fn apply_to_config(self, config: &mut Settings) {

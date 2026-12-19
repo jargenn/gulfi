@@ -56,9 +56,8 @@ pub fn upsert_document(
 pub fn list_documents(conn: &Connection) -> Result<Vec<Document>> {
     ensure_catalog_table(conn)?;
 
-    let mut stmt = conn.prepare_cached(
-        "SELECT name, fields_json FROM _gulfi_catalog ORDER BY name ASC",
-    )?;
+    let mut stmt =
+        conn.prepare_cached("SELECT name, fields_json FROM _gulfi_catalog ORDER BY name ASC")?;
     let rows = stmt.query_map([], |row| {
         let name: String = row.get(0)?;
         let fields_json: String = row.get(1)?;
@@ -78,20 +77,15 @@ pub fn list_documents(conn: &Connection) -> Result<Vec<Document>> {
 pub fn get_document(conn: &Connection, name: &str) -> Result<Option<Document>> {
     ensure_catalog_table(conn)?;
 
-    let mut stmt = conn.prepare_cached(
-        "SELECT name, fields_json FROM _gulfi_catalog WHERE name = lower(?1)",
-    )?;
-    let row: Option<(String, String)> = stmt
-        .query_row([name], |row| Ok((row.get(0)?, row.get(1)?)))
-        .optional()?;
+    let mut stmt =
+        conn.prepare_cached("SELECT name, fields_json FROM _gulfi_catalog WHERE name = lower(?1)")?;
+    let row: Option<(String, String)> =
+        stmt.query_row([name], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
 
     match row {
         Some((doc_name, fields_json)) => {
             let fields = serde_json::from_str(&fields_json)?;
-            Ok(Some(Document {
-                name: doc_name,
-                fields,
-            }))
+            Ok(Some(Document { name: doc_name, fields }))
         }
         None => Ok(None),
     }
@@ -100,9 +94,8 @@ pub fn get_document(conn: &Connection, name: &str) -> Result<Option<Document>> {
 pub fn document_exists(conn: &Connection, name: &str) -> Result<bool> {
     ensure_catalog_table(conn)?;
 
-    let mut stmt = conn.prepare_cached(
-        "SELECT 1 FROM _gulfi_catalog WHERE name = lower(?1) LIMIT 1",
-    )?;
+    let mut stmt =
+        conn.prepare_cached("SELECT 1 FROM _gulfi_catalog WHERE name = lower(?1) LIMIT 1")?;
     let exists = stmt.query_row([name], |_| Ok(())).optional()?.is_some();
     Ok(exists)
 }
@@ -121,10 +114,8 @@ pub fn delete_document(conn: &Connection, name: &str) -> Result<bool> {
          DROP TABLE IF EXISTS {normalized};"
     ))?;
 
-    let removed = conn.execute(
-        "DELETE FROM _gulfi_catalog WHERE name = ?1",
-        params![normalized],
-    )?;
+    let removed =
+        conn.execute("DELETE FROM _gulfi_catalog WHERE name = ?1", params![normalized])?;
 
     Ok(removed > 0)
 }

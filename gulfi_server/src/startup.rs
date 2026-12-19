@@ -5,10 +5,10 @@ use axum::{
 use color_eyre::owo_colors::OwoColorize;
 use eyre::Result;
 use gulfi_ingest::{ensure_catalog_table, pool::AsyncConnectionPool, spawn_vec_connection};
-use reqwest::Client;
 use gulfi_openai::OpenAIClient;
 use http::{Method, StatusCode};
 use moka::future::Cache;
+use reqwest::Client;
 use secrecy::ExposeSecret;
 use std::io;
 use std::{
@@ -101,9 +101,7 @@ impl ServerState {
                         .map_err(|e| CacheError::EmbeddingError(e.to_string()))?,
                 );
 
-                self.embeddings_cache
-                    .insert(query.to_string(), embedding.clone())
-                    .await;
+                self.embeddings_cache.insert(query.to_string(), embedding.clone()).await;
 
                 span.record("source", "miss");
                 Ok(CacheResult::Miss(embedding))
@@ -142,19 +140,12 @@ impl Application {
 
         // TODO: A more generic Client for embeddings
         let embeddings_provider = OpenAIClient::new(
-            configuration
-                .embedding_provider
-                .auth_token
-                .clone()
-                .expose_secret()
-                .to_string(),
+            configuration.embedding_provider.auth_token.clone().expose_secret().to_string(),
             configuration.embedding_provider.endpoint_url.clone(),
         );
 
-        let address = format!(
-            "{}:{}",
-            configuration.app_settings.host, configuration.app_settings.port
-        );
+        let address =
+            format!("{}:{}", configuration.app_settings.host, configuration.app_settings.port);
 
         let host = configuration.app_settings.host;
         let listener = match TcpListener::bind(&address).await {
@@ -171,10 +162,8 @@ impl Application {
             }
         };
 
-        let port = listener
-            .local_addr()
-            .expect("It should be able to find the locall address")
-            .port();
+        let port =
+            listener.local_addr().expect("It should be able to find the locall address").port();
 
         let writer = spawn_writer_task(&db_path)?;
 
@@ -190,11 +179,7 @@ impl Application {
                 .build(),
         };
 
-        Ok(Self {
-            port,
-            host,
-            server: build_server(listener, state)?,
-        })
+        Ok(Self { port, host, server: build_server(listener, state)? })
     }
 
     pub fn port(&self) -> u16 {
@@ -215,9 +200,7 @@ impl Application {
             .with_graceful_shutdown(
                 async move {
                     let ctrl_c = async {
-                        signal::ctrl_c()
-                            .await
-                            .expect("failed to install handler for ctrl+c")
+                        signal::ctrl_c().await.expect("failed to install handler for ctrl+c")
                     };
 
                     #[cfg(unix)]
@@ -250,36 +233,26 @@ impl Application {
 
 pub fn build_server(listener: TcpListener, state: ServerState) -> Result<Serve<Router, Router>> {
     let historial_routes = Router::new()
-        .route(
-            "/:doc/history",
-            get(historial_summary).delete(delete_historial),
-        )
+        .route("/:doc/history", get(historial_summary).delete(delete_historial))
         .route("/:doc/history-full", get(historial_detailed));
 
     let search_routes = Router::new().route("/search", get(search)).layer(
         ServiceBuilder::new()
             .layer(HandleErrorLayer::new(|err: BoxError| async move {
-                (
-                    StatusCode::TOO_MANY_REQUESTS,
-                    format!("Unhandled error {err}"),
-                )
+                (StatusCode::TOO_MANY_REQUESTS, format!("Unhandled error {err}"))
             }))
             .layer(BufferLayer::new(1024)), // .layer(RateLimitLayer::new(1000, Duration::from_secs(1))),
     );
 
-    let frontend_routes = Router::new()
-        .route("/assets/*path", get(serve_assets))
-        .fallback(serve_assets);
+    let frontend_routes =
+        Router::new().route("/assets/*path", get(serve_assets)).fallback(serve_assets);
 
     let api_routes = Router::new()
         .nest("/api", search_routes)
         .nest("/api", historial_routes)
         .route("/api/auth", get(auth))
         .route("/api/health_check", get(health_check))
-        .route(
-            "/api/:doc/favorites",
-            get(favoritos).post(add_favoritos).delete(delete_favoritos),
-        )
+        .route("/api/:doc/favorites", get(favoritos).post(add_favoritos).delete(delete_favoritos))
         .route("/api/documents", get(documents));
 
     let mut server = api_routes.merge(frontend_routes).with_state(state);
@@ -294,11 +267,7 @@ pub fn build_server(listener: TcpListener, state: ServerState) -> Result<Serve<R
     }
 
     let server = server
-        .layer(Extension(
-            reqwest::ClientBuilder::new()
-                .timeout(Duration::from_secs(5))
-                .build()?,
-        ))
+        .layer(Extension(reqwest::ClientBuilder::new().timeout(Duration::from_secs(5)).build()?))
         .layer(
             ServiceBuilder::new()
                 .layer(
@@ -314,9 +283,7 @@ pub fn build_server(listener: TcpListener, state: ServerState) -> Result<Serve<R
                             )
                         })
                         .on_response(
-                            ColoredOnResponse::new()
-                                .include_headers(true)
-                                .level(Level::INFO),
+                            ColoredOnResponse::new().include_headers(true).level(Level::INFO),
                         ),
                 )
                 .layer(RequestIdLayer),
@@ -326,11 +293,7 @@ pub fn build_server(listener: TcpListener, state: ServerState) -> Result<Serve<R
     Ok(axum::serve(listener, server))
 }
 
-pub async fn run_server(
-    configuration: Settings,
-    start: Instant,
-    open: bool,
-) -> Result<()> {
+pub async fn run_server(configuration: Settings, start: Instant, open: bool) -> Result<()> {
     match Application::build(&configuration).await {
         Ok(app) => {
             let url = format!("http://{}:{}", app.host(), app.port());

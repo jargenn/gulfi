@@ -117,8 +117,7 @@ pub enum Command {
 
 impl Cli {
     pub fn merge_with_config(&mut self, config: &Settings) {
-        self.db
-            .get_or_insert_with(|| config.db_settings.path.clone());
+        self.db.get_or_insert_with(|| config.db_settings.path.clone());
     }
 
     pub fn check_config() -> Result<(), CliError> {

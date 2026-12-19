@@ -62,9 +62,8 @@ pub fn get_configuration() -> Result<Settings, config::ConfigError> {
         .build()
         .expect("Failed to read config file");
 
-    let settings: Settings = settings
-        .try_deserialize()
-        .expect("Failed to deserialize the config into Settings struct");
+    let settings: Settings =
+        settings.try_deserialize().expect("Failed to deserialize the config into Settings struct");
 
     Ok(settings)
 }

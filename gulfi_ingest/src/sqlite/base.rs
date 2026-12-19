@@ -191,18 +191,10 @@ pub fn ingest_inputs(
     }
 
     let doc_name = &doc.name;
-    let non_vec_fields: Vec<&str> = doc
-        .fields
-        .iter()
-        .filter(|f| !f.vec_input)
-        .map(|f| f.name.as_str())
-        .collect();
-    let vec_fields: Vec<&str> = doc
-        .fields
-        .iter()
-        .filter(|f| f.vec_input)
-        .map(|f| f.name.as_str())
-        .collect();
+    let non_vec_fields: Vec<&str> =
+        doc.fields.iter().filter(|f| !f.vec_input).map(|f| f.name.as_str()).collect();
+    let vec_fields: Vec<&str> =
+        doc.fields.iter().filter(|f| f.vec_input).map(|f| f.name.as_str()).collect();
 
     let insert_sql = if non_vec_fields.is_empty() {
         format!("INSERT OR IGNORE INTO {doc_name} (vec_input) VALUES (?)")
@@ -217,20 +209,8 @@ pub fn ingest_inputs(
     for input in inputs {
         let file_start = Instant::now();
         let inserted = match input.filetype() {
-            Filetype::Csv => ingest_csv(
-                conn,
-                input,
-                &insert_sql,
-                &non_vec_fields,
-                &vec_fields,
-            )?,
-            Filetype::Json => ingest_json(
-                conn,
-                input,
-                &insert_sql,
-                &non_vec_fields,
-                &vec_fields,
-            )?,
+            Filetype::Csv => ingest_csv(conn, input, &insert_sql, &non_vec_fields, &vec_fields)?,
+            Filetype::Json => ingest_json(conn, input, &insert_sql, &non_vec_fields, &vec_fields)?,
         };
 
         total_inserted += inserted;
@@ -268,14 +248,10 @@ fn ingest_csv(
         .map(|(idx, name)| (name.trim().to_owned(), idx))
         .collect();
 
-    let non_vec_indices: Vec<Option<usize>> = non_vec_fields
-        .iter()
-        .map(|name| header_index.get(*name).copied())
-        .collect();
-    let vec_indices: Vec<Option<usize>> = vec_fields
-        .iter()
-        .map(|name| header_index.get(*name).copied())
-        .collect();
+    let non_vec_indices: Vec<Option<usize>> =
+        non_vec_fields.iter().map(|name| header_index.get(*name).copied()).collect();
+    let vec_indices: Vec<Option<usize>> =
+        vec_fields.iter().map(|name| header_index.get(*name).copied()).collect();
 
     let tx = conn.transaction()?;
     let mut inserted = 0usize;
@@ -288,16 +264,13 @@ fn ingest_csv(
             params.clear();
 
             for idx in &non_vec_indices {
-                let val = idx
-                    .and_then(|i| record.get(i))
-                    .unwrap_or("")
-                    .to_owned();
+                let val = idx.and_then(|i| record.get(i)).unwrap_or("").to_owned();
                 params.push(val);
             }
 
-            let vec_input = assemble_vec_input(vec_indices.iter().filter_map(|idx| {
-                idx.and_then(|i| record.get(i))
-            }));
+            let vec_input = assemble_vec_input(
+                vec_indices.iter().filter_map(|idx| idx.and_then(|i| record.get(i))),
+            );
             params.push(vec_input);
 
             inserted += stmt.execute(params_from_iter(params.iter()))?;
@@ -328,10 +301,7 @@ fn ingest_json(
             params.clear();
 
             for field in non_vec_fields {
-                let val = record
-                    .get(*field)
-                    .map(json_value_to_string)
-                    .unwrap_or_default();
+                let val = record.get(*field).map(json_value_to_string).unwrap_or_default();
                 params.push(val);
             }
 
@@ -361,12 +331,7 @@ fn json_value_to_string(v: &serde_json::Value) -> String {
 }
 
 fn assemble_vec_input<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
-    parts
-        .into_iter()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+    parts.into_iter().map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// Rebuilds and optimizes the external-content FTS5 table for `doc`.
@@ -380,25 +345,15 @@ pub fn update_fts_data(
     validate_sql_identifier(doc_name)?;
 
     if let Some(tx) = progress {
-        let _ = tx.send(IngestEvent::FtsStarted {
-            doc_name: doc_name.clone(),
-        });
+        let _ = tx.send(IngestEvent::FtsStarted { doc_name: doc_name.clone() });
     }
 
     let start = Instant::now();
-    conn.execute(
-        &format!("insert into fts_{doc_name}(fts_{doc_name}) values('rebuild')"),
-        [],
-    )?;
-    conn.execute(
-        &format!("insert into fts_{doc_name}(fts_{doc_name}) values('optimize')"),
-        [],
-    )?;
+    conn.execute(&format!("insert into fts_{doc_name}(fts_{doc_name}) values('rebuild')"), [])?;
+    conn.execute(&format!("insert into fts_{doc_name}(fts_{doc_name}) values('optimize')"), [])?;
 
     let count: usize =
-        conn.query_row(&format!("select count(*) from {doc_name}"), [], |row| {
-            row.get(0)
-        })?;
+        conn.query_row(&format!("select count(*) from {doc_name}"), [], |row| row.get(0))?;
 
     if let Some(tx) = progress {
         let _ = tx.send(IngestEvent::FtsCompleted {
@@ -474,18 +429,13 @@ pub fn update_vec_data(
         });
     }
 
-    let http_client = Arc::new(
-        reqwest::blocking::ClientBuilder::new()
-            .deflate(true)
-            .gzip(true)
-            .build()?,
-    );
+    let http_client =
+        Arc::new(reqwest::blocking::ClientBuilder::new().deflate(true).gzip(true).build()?);
 
     let queue = Arc::new(Mutex::new(chunks_queue));
     let worker_count = concurrency.max(1).min(total_chunks);
 
-    let (result_tx, result_rx) =
-        mpsc::channel::<Result<(Vec<(u64, Vec<f32>)>, u128), String>>();
+    let (result_tx, result_rx) = mpsc::channel::<Result<(Vec<(u64, Vec<f32>)>, u128), String>>();
     let (emb_tx, emb_rx) = mpsc::channel::<EmbeddingEvent>();
 
     let forward_handle = progress.cloned().map(|out_tx| {
@@ -506,30 +456,32 @@ pub fn update_vec_data(
         let result_tx = result_tx.clone();
         let emb_tx = emb_tx.clone();
 
-        handles.push(std::thread::spawn(move || loop {
-            let next_job = {
-                let mut guard = queue.lock().expect("work queue mutex poisoned");
-                guard.pop_front()
-            };
+        handles.push(std::thread::spawn(move || {
+            loop {
+                let next_job = {
+                    let mut guard = queue.lock().expect("work queue mutex poisoned");
+                    guard.pop_front()
+                };
 
-            let Some((job_id, chunk)) = next_job else {
-                break;
-            };
+                let Some((job_id, chunk)) = next_job else {
+                    break;
+                };
 
-            let (indices, v_inputs): (Vec<u64>, Vec<String>) = chunk.into_iter().unzip();
-            let res = client
-                .embed_vector(
-                    indices,
-                    v_inputs,
-                    &http_client,
-                    job_id,
-                    base_delay_ms,
-                    emb_tx.clone(),
-                )
-                .map_err(|e| format!("chunk {job_id}: {e}"));
+                let (indices, v_inputs): (Vec<u64>, Vec<String>) = chunk.into_iter().unzip();
+                let res = client
+                    .embed_vector(
+                        indices,
+                        v_inputs,
+                        &http_client,
+                        job_id,
+                        base_delay_ms,
+                        emb_tx.clone(),
+                    )
+                    .map_err(|e| format!("chunk {job_id}: {e}"));
 
-            if result_tx.send(res).is_err() {
-                break;
+                if result_tx.send(res).is_err() {
+                    break;
+                }
             }
         }));
     }
@@ -537,9 +489,8 @@ pub fn update_vec_data(
     drop(result_tx);
     drop(emb_tx);
 
-    let insert_sql = format!(
-        "INSERT INTO vec_{doc_name}(row_id, vec_input_embedding) VALUES (?, ?)"
-    );
+    let insert_sql =
+        format!("INSERT INTO vec_{doc_name}(row_id, vec_input_embedding) VALUES (?, ?)");
 
     let mut total_inserted = 0usize;
     let mut acc_time_ms = 0u128;
@@ -591,17 +542,10 @@ pub fn update_vec_data(
         );
     }
 
-    let average = if succeeded_chunks > 0 {
-        acc_time_ms as f32 / succeeded_chunks as f32
-    } else {
-        0.0
-    };
+    let average =
+        if succeeded_chunks > 0 { acc_time_ms as f32 / succeeded_chunks as f32 } else { 0.0 };
 
-    Ok(SyncStatistics {
-        total_inserted,
-        average,
-        time_elapsed: start.elapsed().as_millis(),
-    })
+    Ok(SyncStatistics { total_inserted, average, time_elapsed: start.elapsed().as_millis() })
 }
 
 pub fn validate_sql_identifier(name: &str) -> Result<()> {

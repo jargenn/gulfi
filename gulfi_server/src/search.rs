@@ -178,9 +178,7 @@ async fn stream_results(
                     batch.push(row_data);
 
                     if batch.len() >= batch_size {
-                        let batch_msg = StreamMessage::Rows {
-                            data: std::mem::take(&mut batch),
-                        };
+                        let batch_msg = StreamMessage::Rows { data: std::mem::take(&mut batch) };
                         if result_tx.send(Ok(batch_msg)).await.is_err() {
                             break; // Receiver dropped
                         }
@@ -188,17 +186,13 @@ async fn stream_results(
                 }
                 Err(e) => {
                     error!("sqlite row error: {e:?}");
-                    let _ = result_tx
-                        .send(Err(eyre::eyre!("Database error: {}", e)))
-                        .await;
+                    let _ = result_tx.send(Err(eyre::eyre!("Database error: {}", e))).await;
                     break;
                 }
             }
         }
         if !batch.is_empty() {
-            let batch_msg = StreamMessage::Rows {
-                data: std::mem::take(&mut batch),
-            };
+            let batch_msg = StreamMessage::Rows { data: std::mem::take(&mut batch) };
             let _ = result_tx.send(Ok(batch_msg)).await;
         }
     });
@@ -222,9 +216,8 @@ fn build_semantic_query(
     search: &StreamSearch,
     query_emb: Option<Arc<Vec<f32>>>,
 ) -> Result<(String, Vec<Box<dyn ToSql + Send + Sync>>), HttpError> {
-    let embedding = query_emb.ok_or_else(|| HttpError::Internal {
-        err: "failed to create embedding".to_owned(),
-    })?;
+    let embedding = query_emb
+        .ok_or_else(|| HttpError::Internal { err: "failed to create embedding".to_owned() })?;
     let embedding = embedding.as_bytes().to_vec();
 
     let search_str = {
@@ -301,9 +294,8 @@ fn build_rrf_query(
     search: &StreamSearch,
     query_emb: Option<Arc<Vec<f32>>>,
 ) -> Result<(String, Vec<Box<dyn ToSql + Send + Sync>>), HttpError> {
-    let embedding = query_emb.ok_or_else(|| HttpError::Internal {
-        err: "failed to create embedding".to_owned(),
-    })?;
+    let embedding = query_emb
+        .ok_or_else(|| HttpError::Internal { err: "failed to create embedding".to_owned() })?;
     let embedding = embedding.as_bytes().to_vec();
 
     let build_final_query = |conditions: &str| -> String {
@@ -445,11 +437,8 @@ fn validate_query_constraints(document: &Document, query: &Query) -> Result<(), 
         .collect();
 
     if let Some(constraints) = &query.constraints {
-        let invalid_fields: Vec<String> = constraints
-            .keys()
-            .filter(|field| !valid_fields.contains(field))
-            .cloned()
-            .collect();
+        let invalid_fields: Vec<String> =
+            constraints.keys().filter(|field| !valid_fields.contains(field)).cloned().collect();
 
         if !invalid_fields.is_empty() {
             return Err(HttpError::bad_request(

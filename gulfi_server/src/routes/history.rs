@@ -31,8 +31,7 @@ pub async fn historial_summary(
         app.pool.acquire().await?
     };
 
-    let doc_exists =
-        gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
+    let doc_exists = gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
 
     if !doc_exists {
         return Err(HttpError::MissingDocument {
@@ -69,8 +68,7 @@ pub async fn historial_detailed(
         app.pool.acquire().await?
     };
 
-    let doc_exists =
-        gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
+    let doc_exists = gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
 
     if !doc_exists {
         return Err(HttpError::MissingDocument {
@@ -140,8 +138,7 @@ pub async fn delete_historial(
         app.pool.acquire().await?
     };
 
-    let doc_exists =
-        gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
+    let doc_exists = gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
 
     if !doc_exists {
         return Err(HttpError::MissingDocument {
@@ -156,9 +153,7 @@ pub async fn delete_historial(
             debug!(?query);
             query
         } else {
-            return Err(HttpError::from_report(eyre!(
-                "No se encuentra el parametro 'query'."
-            )));
+            return Err(HttpError::from_report(eyre!("No se encuentra el parametro 'query'.")));
         }
     };
 
@@ -178,9 +173,7 @@ where
 {
     let mut statement = conn.prepare_cached(query)?;
 
-    let rows = statement
-        .query_map([doc], |row| f(row))?
-        .collect::<Result<Vec<T>, _>>()?;
+    let rows = statement.query_map([doc], |row| f(row))?.collect::<Result<Vec<T>, _>>()?;
 
     Ok(rows)
 }

@@ -38,8 +38,7 @@ pub async fn favoritos(
         app.pool.acquire().await?
     };
 
-    let doc_exists =
-        gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
+    let doc_exists = gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
 
     if !doc_exists {
         return Err(HttpError::MissingDocument {
@@ -123,8 +122,7 @@ pub async fn add_favoritos(
         app.pool.acquire().await?
     };
 
-    let doc_exists =
-        gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
+    let doc_exists = gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
 
     if !doc_exists {
         return Err(HttpError::MissingDocument {
@@ -145,12 +143,8 @@ pub async fn add_favoritos(
 
     let queries = serde_json::to_string(&queries)?;
 
-    let tipos = serde_json::to_string(
-        &busquedas
-            .into_iter()
-            .map(|x| x.strategy)
-            .collect::<Vec<String>>(),
-    )?;
+    let tipos =
+        serde_json::to_string(&busquedas.into_iter().map(|x| x.strategy).collect::<Vec<String>>())?;
 
     let mut statement = conn.prepare(
         "insert into favoritos (nombre, data, doc, busquedas,tipos, timestamp) values (?,?,?,?,?,datetime('now', 'localtime'))",
@@ -158,10 +152,7 @@ pub async fn add_favoritos(
 
     statement.execute(params![nombre, data, doc, queries, tipos])?;
 
-    Ok((
-        StatusCode::OK,
-        "Busqueda añadida a favoritos exitosamente!".to_string(),
-    ))
+    Ok((StatusCode::OK, "Busqueda añadida a favoritos exitosamente!".to_string()))
 }
 
 #[tracing::instrument(skip(app), name = "favorites.deleting")]
@@ -176,8 +167,7 @@ pub async fn delete_favoritos(
         app.pool.acquire().await?
     };
 
-    let doc_exists =
-        gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
+    let doc_exists = gulfi_ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
 
     if !doc_exists {
         return Err(HttpError::MissingDocument {
@@ -192,9 +182,7 @@ pub async fn delete_favoritos(
             debug!(?nombre);
             nombre
         } else {
-            return Err(HttpError::from_report(eyre!(
-                "No se encuentra el parametro 'nombre'."
-            )));
+            return Err(HttpError::from_report(eyre!("No se encuentra el parametro 'nombre'.")));
         }
     };
 

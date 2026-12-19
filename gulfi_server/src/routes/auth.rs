@@ -66,17 +66,11 @@ pub async fn auth(
     let token: String = {
         let generate_span = info_span!("auth.gen_token", %username);
         let _guard = generate_span.enter();
-        rand::rng()
-            .sample_iter(&Alphanumeric)
-            .take(64)
-            .map(char::from)
-            .collect()
+        rand::rng().sample_iter(&Alphanumeric).take(64).map(char::from).collect()
     };
 
     let mut stmt = conn.prepare_cached("UPDATE users SET auth_token = ? WHERE username = ?")?;
     stmt.execute(params![token, username])?;
 
-    Ok(Json(
-        json!({"id": id, "username": username, "auth_token": token}),
-    ))
+    Ok(Json(json!({"id": id, "username": username, "auth_token": token})))
 }

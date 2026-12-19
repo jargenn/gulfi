@@ -18,10 +18,7 @@ impl Default for ColoredOnResponse {
 
 impl ColoredOnResponse {
     pub fn new() -> Self {
-        Self {
-            level: Level::INFO,
-            include_headers: false,
-        }
+        Self { level: Level::INFO, include_headers: false }
     }
 
     pub fn level(mut self, level: Level) -> Self {

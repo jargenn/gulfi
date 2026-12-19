@@ -41,15 +41,12 @@ pub fn format_documents_json(documents: &[Document]) -> Result<String, serde_jso
     serde_json::to_string(documents)
 }
 
-pub fn handle<P: AsRef<Path>>(
-    db_path: P,
-    message_format: MessageFormat,
-) -> Result<(), CliError> {
+pub fn handle<P: AsRef<Path>>(db_path: P, message_format: MessageFormat) -> Result<(), CliError> {
     let conn = spawn_vec_connection(db_path)?;
     let documents = list_documents(&conn)?;
 
-    let emit_json = matches!(message_format, MessageFormat::Json)
-        || !std::io::stdout().is_terminal();
+    let emit_json =
+        matches!(message_format, MessageFormat::Json) || !std::io::stdout().is_terminal();
 
     if emit_json {
         println!("{}", format_documents_json(&documents)?);

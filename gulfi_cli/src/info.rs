@@ -44,12 +44,7 @@ impl BuildInfo {
         let mut out = String::new();
         let _ = writeln!(out, "\n{}", "Binary Information:".bold().blue());
         let _ = writeln!(out, "  {}  {}", "Version:".cyan(), self.version);
-        let _ = writeln!(
-            out,
-            "  {}  {}",
-            "Build timestamp:".cyan(),
-            self.build_timestamp
-        );
+        let _ = writeln!(out, "  {}  {}", "Build timestamp:".cyan(), self.build_timestamp);
         let _ = writeln!(out, "  {}  {}", "Target:".cyan(), self.target);
         let _ = writeln!(out, "  {} {}", "Profile:".cyan(), self.profile);
 
@@ -106,9 +101,8 @@ impl DatabaseInfo {
         let mut stmt = conn.prepare(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
         )?;
-        let tables: Vec<String> = stmt
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<Vec<_>, _>>()?;
+        let tables: Vec<String> =
+            stmt.query_map([], |row| row.get(0))?.collect::<Result<Vec<_>, _>>()?;
 
         Ok(Self {
             path,
@@ -128,26 +122,12 @@ impl DatabaseInfo {
         let mut out = String::new();
         let _ = writeln!(out, "\n{}", "Database Information:".bold().blue());
         let _ = writeln!(out, "  {} {}", "Path:".cyan(), self.path);
-        let _ = writeln!(
-            out,
-            "  {} v{}",
-            "sqlite_version:".cyan(),
-            self.sqlite_version
-        );
-        let _ = writeln!(
-            out,
-            "  {} {}",
-            "sqlite-vec_version:".cyan(),
-            self.sqlite_vec_version
-        );
+        let _ = writeln!(out, "  {} v{}", "sqlite_version:".cyan(), self.sqlite_version);
+        let _ = writeln!(out, "  {} {}", "sqlite-vec_version:".cyan(), self.sqlite_vec_version);
 
         let size_mb = self.size_bytes as f64 / 1_048_576.0;
         let size_str = if size_mb < 0.01 {
-            format!(
-                "{} bytes ({:.2} KB)",
-                self.size_bytes,
-                self.size_bytes as f64 / 1024.0
-            )
+            format!("{} bytes ({:.2} KB)", self.size_bytes, self.size_bytes as f64 / 1024.0)
         } else {
             format!("{} bytes ({:.2} MB)", self.size_bytes, size_mb)
         };

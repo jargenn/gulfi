@@ -17,10 +17,7 @@ fn check(actual: impl ToString, expect: Expect) {
 #[test]
 fn ingest_summary_rows_only() {
     let report = IngestReport {
-        document: Document {
-            name: "candidates".into(),
-            fields: vec![],
-        },
+        document: Document { name: "candidates".into(), fields: vec![] },
         files_processed: 1,
         rows_inserted: 42,
         fts_synced: None,
@@ -40,18 +37,11 @@ fn ingest_summary_rows_only() {
 #[test]
 fn ingest_summary_with_fts_and_vec() {
     let report = IngestReport {
-        document: Document {
-            name: "articles".into(),
-            fields: vec![],
-        },
+        document: Document { name: "articles".into(), fields: vec![] },
         files_processed: 3,
         rows_inserted: 150,
         fts_synced: Some(150),
-        vec_stats: Some(SyncStatistics {
-            total_inserted: 148,
-            average: 312.5,
-            time_elapsed: 640,
-        }),
+        vec_stats: Some(SyncStatistics { total_inserted: 148, average: 312.5, time_elapsed: 640 }),
         elapsed_ms: 820,
     };
 
@@ -69,19 +59,9 @@ fn ingest_summary_with_fts_and_vec() {
 #[test]
 fn ingest_event_messages() {
     let events = [
-        IngestEvent::FileProcessed {
-            name: "data/users.csv".into(),
-            rows: 250,
-            elapsed_ms: 18,
-        },
-        IngestEvent::FtsStarted {
-            doc_name: "users".into(),
-        },
-        IngestEvent::FtsCompleted {
-            doc_name: "users".into(),
-            rows: 250,
-            elapsed_ms: 12,
-        },
+        IngestEvent::FileProcessed { name: "data/users.csv".into(), rows: 250, elapsed_ms: 18 },
+        IngestEvent::FtsStarted { doc_name: "users".into() },
+        IngestEvent::FtsCompleted { doc_name: "users".into(), rows: 250, elapsed_ms: 12 },
         IngestEvent::VecStarted {
             doc_name: "users".into(),
             total_rows: 250,
@@ -90,11 +70,7 @@ fn ingest_event_messages() {
         },
     ];
 
-    let rendered = events
-        .iter()
-        .filter_map(format_event)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let rendered = events.iter().filter_map(format_event).collect::<Vec<_>>().join("\n");
 
     check(
         rendered,
@@ -108,10 +84,7 @@ fn ingest_event_messages() {
 
 #[test]
 fn list_empty_catalog() {
-    check(
-        format_documents_pretty(&[]),
-        expect!["No documents found in catalog."],
-    );
+    check(format_documents_pretty(&[]), expect!["No documents found in catalog."]);
 }
 
 #[test]
@@ -120,30 +93,14 @@ fn list_multiple_documents_pretty() {
         Document {
             name: "articles".into(),
             fields: vec![
-                Field {
-                    name: "slug".into(),
-                    vec_input: false,
-                    unique: true,
-                },
-                Field {
-                    name: "author".into(),
-                    vec_input: false,
-                    unique: false,
-                },
-                Field {
-                    name: "body".into(),
-                    vec_input: true,
-                    unique: false,
-                },
+                Field { name: "slug".into(), vec_input: false, unique: true },
+                Field { name: "author".into(), vec_input: false, unique: false },
+                Field { name: "body".into(), vec_input: true, unique: false },
             ],
         },
         Document {
             name: "notes".into(),
-            fields: vec![Field {
-                name: "text".into(),
-                vec_input: true,
-                unique: false,
-            }],
+            fields: vec![Field { name: "text".into(), vec_input: true, unique: false }],
         },
     ];
 
@@ -159,16 +116,14 @@ notes: text [embed]"#]],
 fn list_documents_json() {
     let docs = vec![Document {
         name: "notes".into(),
-        fields: vec![Field {
-            name: "text".into(),
-            vec_input: true,
-            unique: false,
-        }],
+        fields: vec![Field { name: "text".into(), vec_input: true, unique: false }],
     }];
 
     check(
         format_documents_json(&docs).expect("serialize docs"),
-        expect![[r#"[{"name":"notes","fields":[{"name":"text","vec_input":true,"unique":false}]}]"#]],
+        expect![[
+            r#"[{"name":"notes","fields":[{"name":"text","vec_input":true,"unique":false}]}]"#
+        ]],
     );
 }
 
@@ -186,7 +141,8 @@ fn delete_success_and_not_found_messages() {
 
 #[test]
 fn cli_error_tips() {
-    let json_err: serde_json::Error = serde_json::from_str::<serde_json::Value>("{bad}").unwrap_err();
+    let json_err: serde_json::Error =
+        serde_json::from_str::<serde_json::Value>("{bad}").unwrap_err();
     check(
         CliError::JsonError(json_err).format_tip(),
         expect![[r#"
@@ -219,9 +175,7 @@ fn cli_error_tips() {
 #[test]
 fn ingest_subcommand_help() {
     let mut cmd = Cli::command();
-    let sub = cmd
-        .find_subcommand_mut("ingest")
-        .expect("ingest subcommand should exist");
+    let sub = cmd.find_subcommand_mut("ingest").expect("ingest subcommand should exist");
     let help = sub.render_help().to_string();
 
     check(

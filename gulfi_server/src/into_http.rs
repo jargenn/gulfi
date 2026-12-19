@@ -27,21 +27,10 @@ impl<T: IntoResponse> IntoHttp for T {
 
 #[derive(Debug)]
 pub enum HttpError {
-    AuthError {
-        msg: String,
-        err: String,
-    },
-    MissingDocument {
-        msg: String,
-    },
-    Internal {
-        err: String,
-    },
-    BadRequest {
-        message: String,
-        valid_fields: Vec<String>,
-        invalid_fields: Vec<String>,
-    },
+    AuthError { msg: String, err: String },
+    MissingDocument { msg: String },
+    Internal { err: String },
+    BadRequest { message: String, valid_fields: Vec<String>, invalid_fields: Vec<String> },
     Parsing(ParsingError),
 }
 
@@ -49,10 +38,8 @@ impl HttpError {
     pub fn from_report(err: Report) -> Self {
         error!("HTTP handler error: {}", err.root_cause());
 
-        if let Some(bt) = err
-            .context()
-            .downcast_ref::<color_eyre::Handler>()
-            .and_then(|h| h.backtrace())
+        if let Some(bt) =
+            err.context().downcast_ref::<color_eyre::Handler>().and_then(|h| h.backtrace())
         {
             error!("Backtrace:");
             let mut stream = StandardStream::stderr(ColorChoice::Always);
@@ -64,9 +51,7 @@ impl HttpError {
         let mut stream = StandardStream::stderr(ColorChoice::Always);
         let _ = writeln!(&mut stream, "{err}");
 
-        HttpError::Internal {
-            err: err.to_string(),
-        }
+        HttpError::Internal { err: err.to_string() }
     }
 
     pub fn bad_request(
@@ -74,17 +59,11 @@ impl HttpError {
         valid_fields: Vec<String>,
         invalid_fields: Vec<String>,
     ) -> Self {
-        HttpError::BadRequest {
-            message: message.into(),
-            valid_fields,
-            invalid_fields,
-        }
+        HttpError::BadRequest { message: message.into(), valid_fields, invalid_fields }
     }
 
     pub fn missing_document(message: impl Into<String>) -> Self {
-        HttpError::MissingDocument {
-            msg: message.into(),
-        }
+        HttpError::MissingDocument { msg: message.into() }
     }
 }
 
@@ -110,28 +89,21 @@ impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
         let date = Local::now().to_rfc3339();
         match self {
-            HttpError::MissingDocument { msg } => (
-                StatusCode::BAD_REQUEST,
-                Json(json!( { "msg":msg, "date": date } )),
-            )
-                .into_response(),
+            HttpError::MissingDocument { msg } => {
+                (StatusCode::BAD_REQUEST, Json(json!( { "msg":msg, "date": date } )))
+                    .into_response()
+            }
 
-            HttpError::AuthError { msg, err } => (
-                StatusCode::BAD_REQUEST,
-                Json(json!( { "msg":msg, "err": err, "date": date } )),
-            )
-                .into_response(),
+            HttpError::AuthError { msg, err } => {
+                (StatusCode::BAD_REQUEST, Json(json!( { "msg":msg, "err": err, "date": date } )))
+                    .into_response()
+            }
 
-            HttpError::Internal { err } => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!( { "err":err, "date":date })),
-            )
-                .into_response(),
-            HttpError::BadRequest {
-                message,
-                valid_fields,
-                invalid_fields,
-            } => (
+            HttpError::Internal { err } => {
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(json!( { "err":err, "date":date })))
+                    .into_response()
+            }
+            HttpError::BadRequest { message, valid_fields, invalid_fields } => (
                 StatusCode::BAD_REQUEST,
                 Json(json!({
                     "err": message,

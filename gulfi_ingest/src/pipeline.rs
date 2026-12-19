@@ -74,25 +74,10 @@ pub struct IngestReport {
 
 #[derive(Debug, Clone)]
 pub enum IngestEvent {
-    FileProcessed {
-        name: String,
-        rows: usize,
-        elapsed_ms: u128,
-    },
-    FtsStarted {
-        doc_name: String,
-    },
-    FtsCompleted {
-        doc_name: String,
-        rows: usize,
-        elapsed_ms: u128,
-    },
-    VecStarted {
-        doc_name: String,
-        total_rows: usize,
-        chunks: usize,
-        chunk_size: usize,
-    },
+    FileProcessed { name: String, rows: usize, elapsed_ms: u128 },
+    FtsStarted { doc_name: String },
+    FtsCompleted { doc_name: String, rows: usize, elapsed_ms: u128 },
+    VecStarted { doc_name: String, total_rows: usize, chunks: usize, chunk_size: usize },
     Embedding(EmbeddingEvent),
 }
 
@@ -126,13 +111,7 @@ pub fn ingest(
     }
 
     setup_sqlite(conn, &doc)?;
-    upsert_document(
-        conn,
-        &doc,
-        &source_label,
-        DEFAULT_EMBEDDING_MODEL,
-        DIMENSION,
-    )?;
+    upsert_document(conn, &doc, &source_label, DEFAULT_EMBEDDING_MODEL, DIMENSION)?;
 
     let rows_inserted = ingest_inputs(conn, &doc, &inputs, progress.as_ref())?;
 
@@ -172,15 +151,9 @@ fn resolve_source(source: IngestSource) -> Result<(String, String, Vec<ResolvedI
         IngestSource::Path(path) => {
             let discovered = discover_sources(&path)?;
             let default_name = if path.is_file() {
-                path.file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("document")
-                    .to_owned()
+                path.file_stem().and_then(|s| s.to_str()).unwrap_or("document").to_owned()
             } else {
-                path.file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("document")
-                    .to_owned()
+                path.file_name().and_then(|s| s.to_str()).unwrap_or("document").to_owned()
             };
             let source_label = path.display().to_string();
             let inputs = discovered

@@ -26,9 +26,7 @@ fn main() {
     };
     println!("cargo:rustc-env=BUILD_TIMESTAMP={}", build_timestamp);
 
-    if let Ok(output) = Command::new("git")
-        .args(["rev-parse", "--short", "HEAD"])
-        .output()
+    if let Ok(output) = Command::new("git").args(["rev-parse", "--short", "HEAD"]).output()
         && output.status.success()
     {
         let commit =
@@ -36,9 +34,7 @@ fn main() {
         println!("cargo:rustc-env=GIT_COMMIT={}", commit.trim());
     }
 
-    if let Ok(output) = Command::new("git")
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .output()
+    if let Ok(output) = Command::new("git").args(["rev-parse", "--abbrev-ref", "HEAD"]).output()
         && output.status.success()
     {
         let branch =

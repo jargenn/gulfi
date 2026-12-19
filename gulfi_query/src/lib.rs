@@ -59,19 +59,12 @@ impl Query {
         let constraints = if let Some(constraints_str) = constraints_part {
             let parsed_constraints = Self::parse_constraints(constraints_str)?;
 
-            if parsed_constraints.is_empty() {
-                None
-            } else {
-                Some(parsed_constraints)
-            }
+            if parsed_constraints.is_empty() { None } else { Some(parsed_constraints) }
         } else {
             None
         };
 
-        Ok(Self {
-            query: query_part,
-            constraints,
-        })
+        Ok(Self { query: query_part, constraints })
     }
 
     fn split_query_and_constraints(input: &str) -> Result<(String, Option<&str>), ParsingError> {
@@ -104,11 +97,7 @@ impl Query {
     ) -> Result<BTreeMap<String, Vec<Constraint>>, ParsingError> {
         let mut constraints = BTreeMap::new();
 
-        for token in constraints_str
-            .split(',')
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-        {
+        for token in constraints_str.split(',').map(str::trim).filter(|t| !t.is_empty()) {
             let constraint = Self::parse_single_constraint(token)?;
             Self::add_constraint(&mut constraints, constraint);
         }
@@ -176,9 +165,5 @@ mod tests;
 
 #[inline]
 pub fn clean_html(str: String) -> String {
-    if ammonia::is_html(&str) {
-        ammonia::clean(&str)
-    } else {
-        str
-    }
+    if ammonia::is_html(&str) { ammonia::clean(&str) } else { str }
 }

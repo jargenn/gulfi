@@ -28,11 +28,7 @@ impl EnvState {
             }
         }
 
-        Self {
-            verbose,
-            ci,
-            env_variables,
-        }
+        Self { verbose, ci, env_variables }
     }
 
     fn get(&self, key: &str) -> Option<String> {
@@ -85,19 +81,14 @@ fn bundle(state: EnvState) {
         let mut file = fs::File::create(&placeholder).expect("Failed to create placeholder file");
         file.write_all(b"<!DOCTYPE html><html><body><h1>Placeholder for CI</h1></body></html>")
             .expect("Failed to write placeholder");
-        eprintln!(
-            "Placeholder created for CI at: {}",
-            placeholder.display().green()
-        );
+        eprintln!("Placeholder created for CI at: {}", placeholder.display().green());
         return;
     }
 
     eprintln!("Calling pnpm CLI:");
     eprintln!("\t- Checking if pnpm is installed...");
-    let pnpm_status = Command::new("pnpm")
-        .arg("--version")
-        .output()
-        .expect("Failed to check pnpm installation");
+    let pnpm_status =
+        Command::new("pnpm").arg("--version").output().expect("Failed to check pnpm installation");
 
     if !pnpm_status.status.success() {
         panic!(
@@ -107,10 +98,7 @@ fn bundle(state: EnvState) {
     }
 
     let pnpm_version = String::from_utf8_lossy(&pnpm_status.stdout);
-    eprintln!(
-        "\t- pnpm found at version: {}",
-        pnpm_version.trim().bold().green()
-    );
+    eprintln!("\t- pnpm found at version: {}", pnpm_version.trim().bold().green());
 
     eprintln!("\t- Building frontend...");
     let status = {
@@ -118,26 +106,20 @@ fn bundle(state: EnvState) {
         cmd.args([
             "build",
             "--outDir",
-            output_dir
-                .to_str()
-                .expect("Output dir path must be valid UTF-8"),
+            output_dir.to_str().expect("Output dir path must be valid UTF-8"),
         ])
         .current_dir(ui_source_files_dir);
 
         if !state.verbose {
             eprintln!("\t- Avoiding printing pnpm output. Use verbose if needed.");
-            cmd.stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
+            cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         }
 
         cmd.status().expect("Failed to execute pnpm build command")
     };
 
     if !status.success() {
-        panic!(
-            "\t- Svelte build failed with exit code: {:?}",
-            status.code().bold().red()
-        );
+        panic!("\t- Svelte build failed with exit code: {:?}", status.code().bold().red());
     }
 
     eprintln!(

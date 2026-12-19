@@ -22,10 +22,7 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
     cli.merge_with_config(&get_configuration()?);
 
     match cli.command {
-        Command::Info {
-            db_path,
-            message_format,
-        } => {
+        Command::Info { db_path, message_format } => {
             let db_path = db_path.or(cli.db);
             gulfi_cli::info(&db_path, message_format);
         }
@@ -37,13 +34,7 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
             let db_path = cli.db.as_ref().expect("db file missing");
             gulfi_cli::documents::delete_document(db_path, &document).or_exit();
         }
-        Command::Serve {
-            interface,
-            port,
-            open,
-            pool_size,
-            telemetry,
-        } => {
+        Command::Serve { interface, port, open, pool_size, telemetry } => {
             let db_path = cli.db.clone();
             let overrides = ServerOverrides::new(interface, port, db_path, pool_size);
             gulfi_cli::server::start_server(overrides, open, telemetry)?;
@@ -75,10 +66,7 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
 
             gulfi_cli::ingest::handle(db_path, &path, &options)?;
 
-            eprintln!(
-                "\n🎉 Ingestion finished! took {} ms.\n",
-                start.elapsed().as_millis()
-            );
+            eprintln!("\n🎉 Ingestion finished! took {} ms.\n", start.elapsed().as_millis());
         }
     }
 

@@ -39,11 +39,7 @@ pub fn handle<P: AsRef<Path>>(
     let client = if matches!(options.strategy, IngestStrategy::Vector | IngestStrategy::All) {
         let configuration = get_configuration()?;
         Some(OpenAIClient::new(
-            configuration
-                .embedding_provider
-                .auth_token
-                .expose_secret()
-                .to_string(),
+            configuration.embedding_provider.auth_token.expose_secret().to_string(),
             configuration.embedding_provider.endpoint_url,
         ))
     } else {
@@ -74,28 +70,18 @@ pub fn format_summary(report: &IngestReport) -> String {
     let _ = writeln!(
         out,
         "\n✓ Ingested document '{}' ({} file(s), {} row(s) inserted in {} ms)",
-        report.document.name,
-        report.files_processed,
-        report.rows_inserted,
-        report.elapsed_ms,
+        report.document.name, report.files_processed, report.rows_inserted, report.elapsed_ms,
     );
 
     if let Some(fts_rows) = report.fts_synced {
-        let _ = writeln!(
-            out,
-            "  • fts_{} synced ({fts_rows} entries)",
-            report.document.name
-        );
+        let _ = writeln!(out, "  • fts_{} synced ({fts_rows} entries)", report.document.name);
     }
 
     if let Some(stats) = &report.vec_stats {
         let _ = writeln!(
             out,
             "  • vec_{} synced ({} embeddings in {} ms, avg {:.1} ms/chunk)",
-            report.document.name,
-            stats.total_inserted,
-            stats.time_elapsed,
-            stats.average,
+            report.document.name, stats.total_inserted, stats.time_elapsed, stats.average,
         );
     }
 
@@ -104,25 +90,14 @@ pub fn format_summary(report: &IngestReport) -> String {
 
 pub fn format_event(event: &IngestEvent) -> Option<String> {
     match event {
-        IngestEvent::FileProcessed {
-            name,
-            rows,
-            elapsed_ms,
-        } => Some(format!("• {name} ({rows} rows in {elapsed_ms} ms)")),
+        IngestEvent::FileProcessed { name, rows, elapsed_ms } => {
+            Some(format!("• {name} ({rows} rows in {elapsed_ms} ms)"))
+        }
         IngestEvent::FtsStarted { doc_name } => Some(format!("Rebuilding fts_{doc_name}...")),
-        IngestEvent::FtsCompleted {
-            doc_name,
-            rows,
-            elapsed_ms,
-        } => Some(format!(
-            "✓ fts_{doc_name} rebuilt ({rows} rows in {elapsed_ms} ms)"
-        )),
-        IngestEvent::VecStarted {
-            doc_name,
-            total_rows,
-            chunks,
-            chunk_size,
-        } => Some(format!(
+        IngestEvent::FtsCompleted { doc_name, rows, elapsed_ms } => {
+            Some(format!("✓ fts_{doc_name} rebuilt ({rows} rows in {elapsed_ms} ms)"))
+        }
+        IngestEvent::VecStarted { doc_name, total_rows, chunks, chunk_size } => Some(format!(
             "Generating embeddings for {doc_name}: {total_rows} rows in {chunks} chunk(s) of up to {chunk_size}..."
         )),
         IngestEvent::Embedding(_) => None,
@@ -144,29 +119,21 @@ impl From<EmbeddingEvent> for ChunkStatus {
     fn from(value: EmbeddingEvent) -> Self {
         match value.kind {
             EmbeddingEventKind::Preparing { count } => ChunkStatus::Preparing { count },
-            EmbeddingEventKind::SendingRequest {
-                attempt,
-                max_attempts,
-            } => ChunkStatus::Sending {
-                attempt,
-                max_attempts,
-            },
-            EmbeddingEventKind::RateLimit {
-                attempt,
-                max_attempts,
-            } => ChunkStatus::RateLimited {
-                attempt,
-                max_attempts,
-            },
+            EmbeddingEventKind::SendingRequest { attempt, max_attempts } => {
+                ChunkStatus::Sending { attempt, max_attempts }
+            }
+            EmbeddingEventKind::RateLimit { attempt, max_attempts } => {
+                ChunkStatus::RateLimited { attempt, max_attempts }
+            }
             EmbeddingEventKind::ParsingResponse => ChunkStatus::Parsing,
             EmbeddingEventKind::ProcessingEmbeddings => ChunkStatus::Processing,
-            EmbeddingEventKind::Complete { total_elapsed_ms } => ChunkStatus::Completed {
-                elapsed_ms: total_elapsed_ms,
-            },
+            EmbeddingEventKind::Complete { total_elapsed_ms } => {
+                ChunkStatus::Completed { elapsed_ms: total_elapsed_ms }
+            }
             EmbeddingEventKind::Error { message } => ChunkStatus::Failed { reason: message },
-            EmbeddingEventKind::MaxRetriesExceeded => ChunkStatus::Failed {
-                reason: "max retries exceeded".into(),
-            },
+            EmbeddingEventKind::MaxRetriesExceeded => {
+                ChunkStatus::Failed { reason: "max retries exceeded".into() }
+            }
             EmbeddingEventKind::RequestSuccessful { .. } => ChunkStatus::Parsing,
             EmbeddingEventKind::ParsingComplete { elapsed_ms } => {
                 ChunkStatus::Completed { elapsed_ms }
@@ -179,18 +146,12 @@ impl std::fmt::Display for ChunkStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ChunkStatus::Preparing { count } => write!(f, "Preparing {count} embeddings"),
-            ChunkStatus::Sending {
-                attempt,
-                max_attempts,
-            } => write!(f, "Sending request ({attempt}/{max_attempts})"),
-            ChunkStatus::RateLimited {
-                attempt,
-                max_attempts,
-            } => write!(
-                f,
-                "{}",
-                format!("Rate limited ({attempt}/{max_attempts})").yellow()
-            ),
+            ChunkStatus::Sending { attempt, max_attempts } => {
+                write!(f, "Sending request ({attempt}/{max_attempts})")
+            }
+            ChunkStatus::RateLimited { attempt, max_attempts } => {
+                write!(f, "{}", format!("Rate limited ({attempt}/{max_attempts})").yellow())
+            }
             ChunkStatus::Parsing => write!(f, "Parsing response"),
             ChunkStatus::Processing => write!(f, "Processing embeddings"),
             ChunkStatus::Completed { elapsed_ms } => {

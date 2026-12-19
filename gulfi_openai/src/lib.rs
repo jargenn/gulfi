@@ -24,10 +24,7 @@ type TechDebt = (Vec<(u64, Vec<f32>)>, u128);
 
 impl OpenAIClient {
     pub fn new(auth_token: String, endpoint_url: String) -> Self {
-        Self {
-            auth_token: SecretString::new(auth_token.into()),
-            endpoint_url,
-        }
+        Self { auth_token: SecretString::new(auth_token.into()), endpoint_url }
     }
     // https://community.openai.com/t/does-the-index-field-on-an-embedding-response-correlate-to-the-index-of-the-input-text-it-was-generated-from/526099
     // FIX: Siempre hay una request que devuelve 400 no 429.
@@ -90,9 +87,7 @@ impl OpenAIClient {
                     let elapsed = req_start.elapsed().as_millis();
                     let _ = tx.send(EmbeddingEvent {
                         proc_id,
-                        kind: EmbeddingEventKind::RequestSuccessful {
-                            elapsed_ms: (elapsed),
-                        },
+                        kind: EmbeddingEventKind::RequestSuccessful { elapsed_ms: (elapsed) },
                     });
                     response = Some(resp);
                     break;
@@ -110,9 +105,7 @@ impl OpenAIClient {
                 Err(e) => {
                     let _ = tx.send(EmbeddingEvent {
                         proc_id,
-                        kind: EmbeddingEventKind::Error {
-                            message: format!("{e}"),
-                        },
+                        kind: EmbeddingEventKind::Error { message: format!("{e}") },
                     });
                     return Err(e.into());
                 }
@@ -120,17 +113,12 @@ impl OpenAIClient {
         }
 
         let Some(mut response) = response else {
-            let _ = tx.send(EmbeddingEvent {
-                proc_id,
-                kind: EmbeddingEventKind::MaxRetriesExceeded,
-            });
+            let _ =
+                tx.send(EmbeddingEvent { proc_id, kind: EmbeddingEventKind::MaxRetriesExceeded });
             return Err(EmbeddingError::MaxRetriesExceeded.into());
         };
 
-        let _ = tx.send(EmbeddingEvent {
-            proc_id,
-            kind: EmbeddingEventKind::ParsingResponse,
-        });
+        let _ = tx.send(EmbeddingEvent { proc_id, kind: EmbeddingEventKind::ParsingResponse });
         let start = Instant::now();
 
         // let capacity = response.content_length().unwrap_or(0) as usize;
@@ -153,27 +141,18 @@ impl OpenAIClient {
         let elapsed = start.elapsed().as_millis();
         let _ = tx.send(EmbeddingEvent {
             proc_id,
-            kind: EmbeddingEventKind::ParsingComplete {
-                elapsed_ms: elapsed,
-            },
+            kind: EmbeddingEventKind::ParsingComplete { elapsed_ms: elapsed },
         });
 
-        let _ = tx.send(EmbeddingEvent {
-            proc_id,
-            kind: EmbeddingEventKind::ProcessingEmbeddings,
-        });
-        let embedding: Vec<(u64, Vec<f32>)> = std::iter::zip(
-            indices,
-            EmbeddingObject::embeddings_iter(response.embeddings),
-        )
-        .collect();
+        let _ = tx.send(EmbeddingEvent { proc_id, kind: EmbeddingEventKind::ProcessingEmbeddings });
+        let embedding: Vec<(u64, Vec<f32>)> =
+            std::iter::zip(indices, EmbeddingObject::embeddings_iter(response.embeddings))
+                .collect();
 
         let total_elapsed = global_start.elapsed().as_millis();
         let _ = tx.send(EmbeddingEvent {
             proc_id,
-            kind: EmbeddingEventKind::Complete {
-                total_elapsed_ms: total_elapsed,
-            },
+            kind: EmbeddingEventKind::Complete { total_elapsed_ms: total_elapsed },
         });
 
         Ok((embedding, total_elapsed))
@@ -216,10 +195,7 @@ impl OpenAIClient {
 
         let start = Instant::now();
         let response: ResponseBody = response.json().await?;
-        info!(
-            "Parsing the response took {} ms",
-            start.elapsed().as_millis()
-        );
+        info!("Parsing the response took {} ms", start.elapsed().as_millis());
 
         let embedding = response
             .embeddings
@@ -228,10 +204,7 @@ impl OpenAIClient {
             .expect("Parsed response should not be empty. ")
             .embedding;
 
-        info!(
-            "Embedding successfully generated! took {} ms",
-            global_start.elapsed().as_millis()
-        );
+        info!("Embedding successfully generated! took {} ms", global_start.elapsed().as_millis());
 
         Ok(embedding)
     }
@@ -257,22 +230,9 @@ struct EmbeddingCall<'a> {
 }
 
 fn request_embeddings(call: EmbeddingCall<'_>) -> Result<Response, EmbeddingError> {
-    let EmbeddingCall {
-        request,
-        retry,
-        proc_id,
-    } = call;
-    let EmbeddingRequest {
-        client,
-        token,
-        request: body,
-        endpoint_url,
-    } = request;
-    let RetryContext {
-        attempt,
-        max_retries,
-        time_backoff,
-    } = retry;
+    let EmbeddingCall { request, retry, proc_id } = call;
+    let EmbeddingRequest { client, token, request: body, endpoint_url } = request;
+    let RetryContext { attempt, max_retries, time_backoff } = retry;
 
     if attempt > 0 {
         warn!("Try {attempt}/{max_retries} [{proc_id}]");
@@ -284,11 +244,8 @@ fn request_embeddings(call: EmbeddingCall<'_>) -> Result<Response, EmbeddingErro
         std::thread::sleep(Duration::from_millis(base_delay + jittered_delay));
     }
 
-    let response = client
-        .post(endpoint_url)
-        .bearer_auth(token.expose_secret())
-        .json(body)
-        .send()?;
+    let response =
+        client.post(endpoint_url).bearer_auth(token.expose_secret()).json(body).send()?;
 
     let status = response.status();
 
@@ -311,13 +268,10 @@ fn request_embeddings(call: EmbeddingCall<'_>) -> Result<Response, EmbeddingErro
             }
         }
         _ => {
-            let error = response
-                .error_for_status_ref()
-                .expect_err("Deberia poder obtener el error");
+            let error =
+                response.error_for_status_ref().expect_err("Deberia poder obtener el error");
 
-            let err_body = response
-                .text()
-                .unwrap_or_else(|_| "No response body".to_string());
+            let err_body = response.text().unwrap_or_else(|_| "No response body".to_string());
 
             let error_msg = format!("{status} -> {err_body}",);
 

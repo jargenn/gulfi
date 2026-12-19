@@ -145,10 +145,7 @@ pub fn discover_sources(path: &Path) -> Result<Vec<(PathBuf, Filetype)>> {
     datasources.sort_by(|(a, _), (b, _)| a.cmp(b));
 
     if datasources.is_empty() {
-        bail!(
-            "Directory '{}' does not contain any .csv or .json files",
-            path.display()
-        );
+        bail!("Directory '{}' does not contain any .csv or .json files", path.display());
     }
 
     Ok(datasources)
@@ -198,7 +195,9 @@ pub fn infer_document_from_inputs(
         None => sanitize_identifier(default_name),
     };
     validate_sql_identifier(&doc_name).map_err(|e| {
-        eyre!("Invalid document name '{doc_name}': {e}. Use --name to specify a valid SQL identifier.")
+        eyre!(
+            "Invalid document name '{doc_name}': {e}. Use --name to specify a valid SQL identifier."
+        )
     })?;
 
     let mut columns: Vec<String> = Vec::new();
@@ -223,41 +222,31 @@ pub fn infer_document_from_inputs(
                 "Column '{col}' conflicts with an internal Gulfi column name ({RESERVED_COLUMNS:?})"
             );
         }
-        validate_sql_identifier(col).map_err(|e| {
-            eyre!("Invalid column name '{col}' in input data: {e}")
-        })?;
+        validate_sql_identifier(col)
+            .map_err(|e| eyre!("Invalid column name '{col}' in input data: {e}"))?;
     }
 
     let embed_set: HashSet<&str> = embed_cols.iter().map(|s| s.trim()).collect();
     let unique_set: HashSet<&str> = unique_cols.iter().map(|s| s.trim()).collect();
 
-    let missing_embed: Vec<&str> = embed_set
-        .iter()
-        .copied()
-        .filter(|col| !seen.contains(*col))
-        .collect();
+    let missing_embed: Vec<&str> =
+        embed_set.iter().copied().filter(|col| !seen.contains(*col)).collect();
     if !missing_embed.is_empty() {
         bail!(
             "Embedding column(s) {missing_embed:?} not found in input data. Discovered columns: {columns:?}"
         );
     }
 
-    let missing_unique: Vec<&str> = unique_set
-        .iter()
-        .copied()
-        .filter(|col| !seen.contains(*col))
-        .collect();
+    let missing_unique: Vec<&str> =
+        unique_set.iter().copied().filter(|col| !seen.contains(*col)).collect();
     if !missing_unique.is_empty() {
         bail!(
             "Unique column(s) {missing_unique:?} not found in input data. Discovered columns: {columns:?}"
         );
     }
 
-    let overlap: Vec<&str> = unique_set
-        .iter()
-        .copied()
-        .filter(|col| embed_set.contains(*col))
-        .collect();
+    let overlap: Vec<&str> =
+        unique_set.iter().copied().filter(|col| embed_set.contains(*col)).collect();
     if !overlap.is_empty() {
         bail!(
             "Column(s) {overlap:?} cannot be both embedded (--embed-cols) and unique (--unique-cols)"
@@ -269,18 +258,11 @@ pub fn infer_document_from_inputs(
         .map(|name| {
             let is_embed = embed_set.contains(name.as_str());
             let is_unique = unique_set.contains(name.as_str());
-            Field {
-                name,
-                vec_input: is_embed,
-                unique: is_unique,
-            }
+            Field { name, vec_input: is_embed, unique: is_unique }
         })
         .collect();
 
-    Ok(Document {
-        name: doc_name,
-        fields,
-    })
+    Ok(Document { name: doc_name, fields })
 }
 
 fn extract_columns(input: &ResolvedInput) -> Result<Vec<String>> {
@@ -310,10 +292,7 @@ fn extract_columns(input: &ResolvedInput) -> Result<Vec<String>> {
 
             for item in &data {
                 let obj = item.as_object().ok_or_else(|| {
-                    eyre!(
-                        "JSON input '{}' must be an array of JSON objects",
-                        input.label()
-                    )
+                    eyre!("JSON input '{}' must be an array of JSON objects", input.label())
                 })?;
                 for key in obj.keys() {
                     if seen.insert(key.clone()) {

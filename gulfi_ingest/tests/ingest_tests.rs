@@ -11,22 +11,15 @@ use gulfi_openai::OpenAIClient;
 use zerocopy::IntoBytes;
 
 fn unique_temp_dir(prefix: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock")
-        .as_nanos();
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("system clock").as_nanos();
     let dir = std::env::temp_dir().join(format!("gulfi_{prefix}_{nanos}"));
     fs::create_dir_all(&dir).expect("create temp dir");
     dir
 }
 
 fn table_exists(conn: &rusqlite::Connection, name: &str) -> bool {
-    conn.query_row(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1",
-        [name],
-        |_| Ok(()),
-    )
-    .is_ok()
+    conn.query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1", [name], |_| Ok(()))
+        .is_ok()
 }
 
 #[test]
@@ -69,11 +62,9 @@ fn test_ingest_from_bytes_csv_and_json() {
 
     // Verify FTS5 search works
     let fts_hits: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM fts_candidates WHERE vec_input MATCH 'Rust'",
-            [],
-            |r| r.get(0),
-        )
+        .query_row("SELECT count(*) FROM fts_candidates WHERE vec_input MATCH 'Rust'", [], |r| {
+            r.get(0)
+        })
         .expect("fts query");
     assert_eq!(fts_hits, 1);
 
@@ -111,11 +102,7 @@ fn test_ingest_from_bytes_csv_and_json() {
 
     // Verify NULL in "notes" did not poison vec_input
     let vec_input: String = conn
-        .query_row(
-            "SELECT vec_input FROM articles WHERE code = 'A1'",
-            [],
-            |r| r.get(0),
-        )
+        .query_row("SELECT vec_input FROM articles WHERE code = 'A1'", [], |r| r.get(0))
         .expect("select vec_input");
     assert_eq!(vec_input, "Intro to SQLite");
 }
@@ -128,11 +115,7 @@ fn test_ingest_from_file_and_directory_mixed_column_orders() {
     let ignored_path = dir.join("README.txt");
 
     // Columns in CSV are intentionally ordered differently from JSON
-    fs::write(
-        &csv_path,
-        "summary,email,city\nBuilds compilers,a@test.com,Rosario\n",
-    )
-    .unwrap();
+    fs::write(&csv_path, "summary,email,city\nBuilds compilers,a@test.com,Rosario\n").unwrap();
     fs::write(
         &json_path,
         r#"[{"email":"b@test.com","city":"Mendoza","summary":"Designs databases","extra":"note"}]"#,
@@ -153,10 +136,7 @@ fn test_ingest_from_file_and_directory_mixed_column_orders() {
     let single_report = ingest(
         &mut conn,
         IngestSource::Path(csv_path.clone()),
-        &IngestOptions {
-            name: Some("single_doc".into()),
-            ..single_opts.clone()
-        },
+        &IngestOptions { name: Some("single_doc".into()), ..single_opts.clone() },
         None,
         None,
     )
@@ -179,21 +159,17 @@ fn test_ingest_from_file_and_directory_mixed_column_orders() {
 
     // Verify header-based CSV mapping mapped email/city/summary correctly
     let (city, vec_input): (String, String) = conn
-        .query_row(
-            "SELECT city, vec_input FROM people WHERE email = 'a@test.com'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
+        .query_row("SELECT city, vec_input FROM people WHERE email = 'a@test.com'", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .expect("query row a");
     assert_eq!(city, "Rosario");
     assert_eq!(vec_input, "Builds compilers");
 
     let (city_b, vec_input_b): (String, String) = conn
-        .query_row(
-            "SELECT city, vec_input FROM people WHERE email = 'b@test.com'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
+        .query_row("SELECT city, vec_input FROM people WHERE email = 'b@test.com'", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .expect("query row b");
     assert_eq!(city_b, "Mendoza");
     assert_eq!(vec_input_b, "Designs databases note");
@@ -307,11 +283,7 @@ fn test_fts_rebuild_and_vec_idempotency() {
     // Re-running FTS rebuild must not duplicate entries
     update_fts_data(&conn, &report.document, None).expect("second fts rebuild");
     let fts_count: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM fts_notes WHERE vec_input MATCH 'Rust'",
-            [],
-            |r| r.get(0),
-        )
+        .query_row("SELECT count(*) FROM fts_notes WHERE vec_input MATCH 'Rust'", [], |r| r.get(0))
         .expect("fts count");
     assert_eq!(fts_count, 1);
 
@@ -325,16 +297,8 @@ fn test_fts_rebuild_and_vec_idempotency() {
 
     // Running update_vec_data with a dummy OpenAI client must make 0 HTTP calls and return 0 inserted
     let dummy_client = OpenAIClient::new("unused".into(), "http://127.0.0.1:1".into());
-    let stats = update_vec_data(
-        &mut conn,
-        &report.document,
-        100,
-        16,
-        2,
-        &dummy_client,
-        None,
-    )
-    .expect("idempotent vec sync should skip already-embedded and empty rows");
+    let stats = update_vec_data(&mut conn, &report.document, 100, 16, 2, &dummy_client, None)
+        .expect("idempotent vec sync should skip already-embedded and empty rows");
 
     assert_eq!(stats.total_inserted, 0);
     assert_eq!(stats.average, 0.0);

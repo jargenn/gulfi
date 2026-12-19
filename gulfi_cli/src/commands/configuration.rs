@@ -39,11 +39,7 @@ pub fn create_config_template() -> Result<(), CliError> {
 
     DirBuilder::new().recursive(true).create("configuration")?;
 
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(config_path)?;
+    let mut file = OpenOptions::new().write(true).create(true).truncate(true).open(config_path)?;
     file.write_all(CONFIG_TEMPLATE.as_bytes())?;
 
     if Path::new(".git").exists() {

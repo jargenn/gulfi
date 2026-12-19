@@ -28,9 +28,7 @@ pub fn create_user<P: AsRef<Path>>(
 
     let salt = SaltString::generate(&mut OsRng);
     let argon2 = Argon2::default();
-    let password_hash = argon2
-        .hash_password(password.as_bytes(), &salt)?
-        .to_string();
+    let password_hash = argon2.hash_password(password.as_bytes(), &salt)?.to_string();
 
     let updated = conn.execute(
         "insert or replace into users(username, password_hash) values (?,?)",

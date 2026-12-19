@@ -43,11 +43,7 @@ pub fn get_subscriber(
         let mut headers = HashMap::new();
         headers.insert(
             "x-honeycomb-team".to_owned(),
-            configuration
-                .tracer_provider
-                .api_key
-                .expose_secret()
-                .to_string(),
+            configuration.tracer_provider.api_key.expose_secret().to_string(),
         );
 
         match SpanExporterBuilder::default()
@@ -118,10 +114,7 @@ pub fn get_subscriber(
         None
     };
 
-    Registry::default()
-        .with(console_layer)
-        .with(telemetry_layer)
-        .with(ErrorLayer::default())
+    Registry::default().with(console_layer).with(telemetry_layer).with(ErrorLayer::default())
 }
 
 pub fn init_subscriber(subscriber: impl Subscriber + Send + Sync) {

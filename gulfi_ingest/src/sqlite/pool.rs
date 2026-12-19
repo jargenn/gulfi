@@ -174,9 +174,7 @@ impl core::borrow::BorrowMut<Connection> for ConnectionHandle {
 impl Drop for ConnectionHandle {
     fn drop(&mut self) {
         let conn = self.connection.take().expect("should not be None");
-        self.inner
-            .push(conn)
-            .expect("Shouldn't surpass queue capacity");
+        self.inner.push(conn).expect("Shouldn't surpass queue capacity");
     }
 }
 
@@ -229,10 +227,7 @@ impl AsyncConnectionPool {
         let _permit = Semaphore::acquire_owned(self.semaphore.clone()).await?;
         let conn = self.pool.try_get().expect("Permit guarantees availability");
 
-        Ok(AsyncConnectionHandle {
-            connection: conn,
-            _permit,
-        })
+        Ok(AsyncConnectionHandle { connection: conn, _permit })
     }
 
     /// Acquire a connection with a timeout
@@ -240,9 +235,7 @@ impl AsyncConnectionPool {
         &self,
         duration: Duration,
     ) -> Result<AsyncConnectionHandle, PoolError> {
-        timeout(duration, self.acquire())
-            .await
-            .map_err(|_| PoolError::Timeout)?
+        timeout(duration, self.acquire()).await.map_err(|_| PoolError::Timeout)?
     }
 
     /// Attempts to acquire a connection without waiting.
@@ -257,10 +250,7 @@ impl AsyncConnectionPool {
         let _permit = Semaphore::try_acquire_owned(self.semaphore.clone())?;
         let conn = self.pool.try_get().expect("Permit guarantees availability");
 
-        Ok(AsyncConnectionHandle {
-            connection: conn,
-            _permit,
-        })
+        Ok(AsyncConnectionHandle { connection: conn, _permit })
     }
 
     /// Close the pool and all connections
