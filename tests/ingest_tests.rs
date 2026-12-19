@@ -4,8 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gulfi::ingest::{
     DIMENSION, Filetype, IngestOptions, IngestSource, IngestStrategy, MEMORY_DB_PATH, NamedBytes,
-    delete_document, document_exists, get_document, ingest, list_documents, open_connection,
-    update_fts_data, update_vec_data,
+    content_hash, delete_document, document_exists, get_document, ingest, list_documents,
+    open_connection, update_fts_data, update_vec_data,
 };
 use gulfi::embeddings::EmbeddingClient;
 use gulfi::vector::encode_f32_le;
@@ -62,11 +62,19 @@ fn test_ingest_from_bytes_csv_and_json() {
 
     // Verify FTS5 search works
     let fts_hits: i64 = conn
-        .query_row("SELECT count(*) FROM fts_candidates WHERE vec_input MATCH 'Rust'", [], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT count(*) FROM fts_candidates WHERE _gulfi_vec_input MATCH 'Rust'",
+            [],
+            |r| r.get(0),
+        )
         .expect("fts query");
     assert_eq!(fts_hits, 1);
+
+    // Embedded columns are now also preserved as real columns in the table
+    let bio: String = conn
+        .query_row("SELECT bio FROM candidates WHERE email = 'alice@example.com'", [], |r| r.get(0))
+        .expect("select preserved embedded column");
+    assert_eq!(bio, "Rust developer");
 
     // 2. JSON in-memory payload
     let json_bytes = br#"[
@@ -100,11 +108,11 @@ fn test_ingest_from_bytes_csv_and_json() {
     assert_eq!(json_report.document.name, "articles");
     assert_eq!(json_report.rows_inserted, 2);
 
-    // Verify NULL in "notes" did not poison vec_input
+    // Verify NULL in "notes" did not poison _gulfi_vec_input (multi-column is labeled)
     let vec_input: String = conn
-        .query_row("SELECT vec_input FROM articles WHERE code = 'A1'", [], |r| r.get(0))
-        .expect("select vec_input");
-    assert_eq!(vec_input, "Intro to SQLite");
+        .query_row("SELECT _gulfi_vec_input FROM articles WHERE code = 'A1'", [], |r| r.get(0))
+        .expect("select _gulfi_vec_input");
+    assert_eq!(vec_input, "title: Intro to SQLite");
 }
 
 #[test]
@@ -159,20 +167,24 @@ fn test_ingest_from_file_and_directory_mixed_column_orders() {
 
     // Verify header-based CSV mapping mapped email/city/summary correctly
     let (city, vec_input): (String, String) = conn
-        .query_row("SELECT city, vec_input FROM people WHERE email = 'a@test.com'", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
+        .query_row(
+            "SELECT city, _gulfi_vec_input FROM people WHERE email = 'a@test.com'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .expect("query row a");
     assert_eq!(city, "Rosario");
-    assert_eq!(vec_input, "Builds compilers");
+    assert_eq!(vec_input, "summary: Builds compilers");
 
     let (city_b, vec_input_b): (String, String) = conn
-        .query_row("SELECT city, vec_input FROM people WHERE email = 'b@test.com'", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
+        .query_row(
+            "SELECT city, _gulfi_vec_input FROM people WHERE email = 'b@test.com'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .expect("query row b");
     assert_eq!(city_b, "Mendoza");
-    assert_eq!(vec_input_b, "Designs databases note");
+    assert_eq!(vec_input_b, "summary: Designs databases\nextra: note");
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -200,24 +212,30 @@ fn test_infer_rejects_unknown_embed_cols_and_reserved_names() {
     .expect_err("should fail on unknown embed_col");
     assert!(err.to_string().contains("nonexistent"));
 
-    // Reserved column name 'id'
-    let err = ingest(
+    // User datasets with an 'id' column and messy headers are now supported!
+    let ok_report = ingest(
         &mut conn,
         IngestSource::Bytes(NamedBytes {
-            name: "bad.csv".into(),
+            name: "real_world.csv".into(),
             filetype: Filetype::Csv,
-            data: b"id,bio\n1,Hello\n".to_vec(),
+            data: b"id;First Name;Summary Text\n1;Alice;Rust search engine with SQLite and cosine vectors\n"
+                .to_vec(),
         }),
         &IngestOptions {
-            embed_cols: vec!["bio".into()],
-            strategy: IngestStrategy::None,
+            embed_cols: vec!["auto".into()],
+            unique_cols: vec!["id".into()],
+            strategy: IngestStrategy::Fts,
             ..Default::default()
         },
         None,
         None,
     )
-    .expect_err("should fail on reserved column 'id'");
-    assert!(err.to_string().contains("conflicts with an internal Gulfi column"));
+    .expect("id column, semicolon delimiter, messy headers, and auto embed should succeed");
+    assert_eq!(ok_report.rows_inserted, 1);
+    let first_name: String = conn
+        .query_row("SELECT first_name FROM real_world WHERE id = 1", [], |r| r.get(0))
+        .expect("query sanitized header and user id column");
+    assert_eq!(first_name, "Alice");
 }
 
 #[test]
@@ -283,15 +301,18 @@ fn test_fts_rebuild_and_vec_idempotency() {
     // Re-running FTS rebuild must not duplicate entries
     update_fts_data(&conn, &report.document, None).expect("second fts rebuild");
     let fts_count: i64 = conn
-        .query_row("SELECT count(*) FROM fts_notes WHERE vec_input MATCH 'Rust'", [], |r| r.get(0))
+        .query_row("SELECT count(*) FROM fts_notes WHERE _gulfi_vec_input MATCH 'Rust'", [], |r| {
+            r.get(0)
+        })
         .expect("fts count");
     assert_eq!(fts_count, 1);
 
-    // Pre-populate vec_notes for row 1 (row 2 has empty vec_input)
+    // Pre-populate vec_notes for row 1 with matching content_hash (row 2 has empty _gulfi_vec_input)
     let dummy_vec = vec![0.1_f32; DIMENSION];
+    let hash = content_hash("Rust sqlite vec");
     conn.execute(
-        "INSERT INTO vec_notes(row_id, vec_input_embedding) VALUES (?1, ?2)",
-        rusqlite::params![1i64, encode_f32_le(&dummy_vec)],
+        "INSERT INTO vec_notes(row_id, vec_hash, vec_input_embedding) VALUES (?1, ?2, ?3)",
+        rusqlite::params![1i64, hash, encode_f32_le(&dummy_vec)],
     )
     .expect("insert dummy embedding");
 

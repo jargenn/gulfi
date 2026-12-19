@@ -336,21 +336,19 @@ pub fn build_fts_query(search: &StreamSearch) -> (String, Vec<(String, SqlParam)
     let doc_name = &search.document.name;
     let mut fields = String::new();
     for field in &search.document.fields {
-        if !field.vec_input {
-            let _ = write!(fields, "{doc_name}.\"{}\", ", field.name);
-        }
+        let _ = write!(fields, "{doc_name}.\"{}\", ", field.name);
     }
 
     let select_clause = format!(
         "select -fts_{doc_name}.rank as score, {fields}highlight(fts_{doc_name}, 0, '<b style=\"color: green;\">', '</b>') as input, 'fts' as match_type \
          from fts_{doc_name} \
-         join {doc_name} on {doc_name}.id = fts_{doc_name}.rowid"
+         join {doc_name} on {doc_name}._gulfi_id = fts_{doc_name}.rowid"
     );
 
     let (mut conditions, mut params) =
         build_conditions(doc_name, search.query.constraints.as_ref());
 
-    conditions.push(format!("fts_{doc_name}.vec_input match :query"));
+    conditions.push(format!("fts_{doc_name}._gulfi_vec_input match :query"));
     params.push((":query".to_owned(), SqlParam::Text(build_fts_match_expr(&search.query.query))));
     params.push((":limit".to_owned(), SqlParam::Int(search.limit)));
 
@@ -377,15 +375,10 @@ fn execute_rrf_search(
         .ok_or_else(|| HttpError::Internal { err: "failed to create embedding".to_owned() })?;
 
     let doc_name = &search.document.name;
-    let non_vec_fields: Vec<&str> = search
-        .document
-        .fields
-        .iter()
-        .filter(|field| !field.vec_input)
-        .map(|field| field.name.as_str())
-        .collect();
+    let doc_fields: Vec<&str> =
+        search.document.fields.iter().map(|field| field.name.as_str()).collect();
 
-    let mut columns: Vec<String> = non_vec_fields.iter().map(|f| (*f).to_owned()).collect();
+    let mut columns: Vec<String> = doc_fields.iter().map(|f| (*f).to_owned()).collect();
     columns.extend([
         "input".to_owned(),
         "vec_rank".to_owned(),
@@ -416,13 +409,13 @@ fn execute_rrf_search(
         Some(where_clause) => format!(
             "select rowid as row_id, row_number() over (order by rank) as rank_number, -rank as score
              from fts_{doc_name}
-             where vec_input match :query
-               and rowid in (select id from {doc_name} where {where_clause})"
+             where _gulfi_vec_input match :query
+               and rowid in (select _gulfi_id from {doc_name} where {where_clause})"
         ),
         None => format!(
             "select rowid as row_id, row_number() over (order by rank) as rank_number, -rank as score
              from fts_{doc_name}
-             where vec_input match :query"
+             where _gulfi_vec_input match :query"
         ),
     };
 
@@ -483,12 +476,12 @@ fn execute_rrf_search(
 
     // 4. Fetch display columns for matched row_ids in a single SQLite query
     let mut fields_select = String::new();
-    for field in &non_vec_fields {
+    for field in &doc_fields {
         let _ = write!(fields_select, "{doc_name}.\"{field}\", ");
     }
     let placeholders = vec!["?"; ranked.len()].join(", ");
     let fetch_sql = format!(
-        "select {doc_name}.id, {fields_select}{doc_name}.vec_input from {doc_name} where {doc_name}.id in ({placeholders})"
+        "select {doc_name}._gulfi_id, {fields_select}{doc_name}._gulfi_vec_input from {doc_name} where {doc_name}._gulfi_id in ({placeholders})"
     );
 
     let id_params: Vec<i64> = ranked.iter().map(|(id, _, _)| *id).collect();
@@ -602,12 +595,8 @@ fn validate_and_canonicalize_constraints(
     document: &Document,
     query: &mut Query,
 ) -> Result<(), HttpError> {
-    let valid_fields: Vec<String> = document
-        .fields
-        .iter()
-        .filter(|field| !field.vec_input)
-        .map(|field| field.name.clone())
-        .collect();
+    let valid_fields: Vec<String> =
+        document.fields.iter().map(|field| field.name.clone()).collect();
 
     let Some(constraints) = query.constraints.take() else {
         return Ok(());

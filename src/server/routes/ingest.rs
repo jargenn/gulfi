@@ -182,8 +182,13 @@ fn detect_filetype(filename: &str, content_type: Option<&str>) -> Result<Filetyp
     if let Some(ct) = content_type {
         let mime = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
         match mime.as_str() {
-            "text/csv" | "application/csv" => return Ok(Filetype::Csv),
+            "text/csv" | "application/csv" | "text/tab-separated-values" => {
+                return Ok(Filetype::Csv);
+            }
             "application/json" | "text/json" => return Ok(Filetype::Json),
+            "application/x-ndjson" | "application/jsonl" | "application/ndjson" => {
+                return Ok(Filetype::Jsonl);
+            }
             _ => {}
         }
     }

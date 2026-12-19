@@ -230,7 +230,7 @@ pub fn search_top_k(
         Some(where_clause) if !where_clause.trim().is_empty() => format!(
             "SELECT v.row_id, v.vec_input_embedding
              FROM vec_{doc_name} v
-             WHERE v.row_id IN (SELECT id FROM {doc_name} WHERE {where_clause})"
+             WHERE v.row_id IN (SELECT _gulfi_id FROM {doc_name} WHERE {where_clause})"
         ),
         _ => format!("SELECT row_id, vec_input_embedding FROM vec_{doc_name}"),
     };
@@ -332,9 +332,9 @@ mod tests {
     fn search_top_k_ordering_and_prefiltering() {
         let conn = open_connection(MEMORY_DB_PATH).expect("open memory db");
         conn.execute_batch(
-            "CREATE TABLE docs (id INTEGER PRIMARY KEY, city TEXT);
+            "CREATE TABLE docs (_gulfi_id INTEGER PRIMARY KEY, city TEXT);
              CREATE TABLE vec_docs (row_id INTEGER PRIMARY KEY, vec_input_embedding BLOB NOT NULL);
-             INSERT INTO docs (id, city) VALUES (1, 'Mendoza'), (2, 'Cordoba'), (3, 'Cordoba');",
+             INSERT INTO docs (_gulfi_id, city) VALUES (1, 'Mendoza'), (2, 'Cordoba'), (3, 'Cordoba');",
         )
         .expect("setup tables");
 

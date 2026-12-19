@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::sync::{
     Arc, Mutex,
@@ -14,7 +15,10 @@ use rusqlite::{Connection, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 use crate::ingest::pipeline::IngestEvent;
-use crate::ingest::reader::{Document, Filetype, ResolvedInput};
+use crate::ingest::reader::{
+    Document, Field, Filetype, ResolvedInput, content_hash, flatten_json_object,
+    sniff_csv_delimiter,
+};
 use crate::ingest::sqlite::catalog::ensure_catalog_table;
 
 pub const DIMENSION: usize = 1536;
@@ -107,12 +111,11 @@ pub fn setup_sqlite(conn: &Connection, doc: &Document) -> Result<()> {
     let fields_str: String = doc
         .fields
         .iter()
-        .filter(|x| !x.vec_input)
         .map(|x| {
             if x.unique {
-                format!("{} text unique on conflict ignore", x.name)
+                format!("\"{}\" text unique on conflict ignore", x.name)
             } else {
-                format!("{} text", x.name)
+                format!("\"{}\" text", x.name)
             }
         })
         .collect::<Vec<_>>()
@@ -121,21 +124,20 @@ pub fn setup_sqlite(conn: &Connection, doc: &Document) -> Result<()> {
     let field_names: String = doc
         .fields
         .iter()
-        .filter(|x| !x.vec_input)
-        .map(|x| x.name.as_str())
+        .map(|x| format!("\"{}\"", x.name))
         .collect::<Vec<_>>()
         .join(", ");
 
     let doc_columns = if fields_str.is_empty() {
-        "id integer primary key, vec_input text".to_owned()
+        "_gulfi_id integer primary key, _gulfi_vec_input text".to_owned()
     } else {
-        format!("id integer primary key, {fields_str}, vec_input text")
+        format!("_gulfi_id integer primary key, {fields_str}, _gulfi_vec_input text")
     };
 
     let fts_columns = if field_names.is_empty() {
-        "vec_input".to_owned()
+        "_gulfi_vec_input".to_owned()
     } else {
-        format!("vec_input, {field_names}")
+        format!("_gulfi_vec_input, {field_names}")
     };
 
     let statement = format!(
@@ -146,13 +148,14 @@ pub fn setup_sqlite(conn: &Connection, doc: &Document) -> Result<()> {
         create virtual table if not exists fts_{doc_name} using fts5(
             {fts_columns},
             content='{doc_name}',
-            content_rowid='id',
+            content_rowid='_gulfi_id',
             prefix='2 3 4',
             tokenize='unicode61 remove_diacritics 1'
         );
 
         create table if not exists vec_{doc_name}(
             row_id integer primary key,
+            vec_hash text not null default '',
             vec_input_embedding blob not null
         );"
     );
@@ -162,8 +165,8 @@ pub fn setup_sqlite(conn: &Connection, doc: &Document) -> Result<()> {
     Ok(())
 }
 
-/// Streams CSV/JSON inputs directly into `{doc.name}`, computing `vec_input` in Rust
-/// without a redundant `{doc}_raw` staging table.
+/// Streams CSV/TSV/JSON/JSONL inputs directly into `{doc.name}`, keeping all source columns
+/// and computing labeled `_gulfi_vec_input` in Rust.
 pub fn ingest_inputs(
     conn: &mut Connection,
     doc: &Document,
@@ -176,17 +179,15 @@ pub fn ingest_inputs(
     }
 
     let doc_name = &doc.name;
-    let non_vec_fields: Vec<&str> =
-        doc.fields.iter().filter(|f| !f.vec_input).map(|f| f.name.as_str()).collect();
-    let vec_fields: Vec<&str> =
-        doc.fields.iter().filter(|f| f.vec_input).map(|f| f.name.as_str()).collect();
-
-    let insert_sql = if non_vec_fields.is_empty() {
-        format!("INSERT OR IGNORE INTO {doc_name} (vec_input) VALUES (?)")
+    let insert_sql = if doc.fields.is_empty() {
+        format!("INSERT OR IGNORE INTO {doc_name} (_gulfi_vec_input) VALUES (?)")
     } else {
-        let cols = non_vec_fields.join(", ");
-        let placeholders = vec!["?"; non_vec_fields.len() + 1].join(", ");
-        format!("INSERT OR IGNORE INTO {doc_name} ({cols}, vec_input) VALUES ({placeholders})")
+        let cols: String =
+            doc.fields.iter().map(|f| format!("\"{}\"", f.name)).collect::<Vec<_>>().join(", ");
+        let placeholders = vec!["?"; doc.fields.len() + 1].join(", ");
+        format!(
+            "INSERT OR IGNORE INTO {doc_name} ({cols}, _gulfi_vec_input) VALUES ({placeholders})"
+        )
     };
 
     let mut total_inserted = 0usize;
@@ -194,8 +195,9 @@ pub fn ingest_inputs(
     for input in inputs {
         let file_start = Instant::now();
         let inserted = match input.filetype() {
-            Filetype::Csv => ingest_csv(conn, input, &insert_sql, &non_vec_fields, &vec_fields)?,
-            Filetype::Json => ingest_json(conn, input, &insert_sql, &non_vec_fields, &vec_fields)?,
+            Filetype::Csv => ingest_csv(conn, input, &insert_sql, &doc.fields)?,
+            Filetype::Json => ingest_json(conn, input, &insert_sql, &doc.fields)?,
+            Filetype::Jsonl => ingest_jsonl(conn, input, &insert_sql, &doc.fields)?,
         };
 
         total_inserted += inserted;
@@ -215,11 +217,18 @@ fn ingest_csv(
     conn: &mut Connection,
     input: &ResolvedInput,
     insert_sql: &str,
-    non_vec_fields: &[&str],
-    vec_fields: &[&str],
+    fields: &[Field],
 ) -> Result<usize> {
+    let mut sample_buf = vec![0u8; 8192];
+    let n = {
+        let mut r = input.open_reader()?;
+        r.read(&mut sample_buf)?
+    };
+    let delimiter = sniff_csv_delimiter(&sample_buf[..n]);
+
     let reader = input.open_reader()?;
     let mut csv_reader = ReaderBuilder::new()
+        .delimiter(delimiter)
         .flexible(true)
         .trim(csv::Trim::All)
         .has_headers(true)
@@ -233,31 +242,38 @@ fn ingest_csv(
         .map(|(idx, name)| (name.trim().to_owned(), idx))
         .collect();
 
-    let non_vec_indices: Vec<Option<usize>> =
-        non_vec_fields.iter().map(|name| header_index.get(*name).copied()).collect();
-    let vec_indices: Vec<Option<usize>> =
-        vec_fields.iter().map(|name| header_index.get(*name).copied()).collect();
+    let field_indices: Vec<Option<usize>> = fields
+        .iter()
+        .map(|f| {
+            header_index
+                .get(f.source_key())
+                .or_else(|| header_index.get(&f.name))
+                .copied()
+        })
+        .collect();
+
+    let embed_count = fields.iter().filter(|f| f.vec_input).count();
 
     let tx = conn.transaction()?;
     let mut inserted = 0usize;
     {
         let mut stmt = tx.prepare_cached(insert_sql)?;
-        let mut params = Vec::with_capacity(non_vec_fields.len() + 1);
+        let mut params = Vec::with_capacity(fields.len() + 1);
 
         for result in csv_reader.records() {
             let record = result?;
             params.clear();
 
-            for idx in &non_vec_indices {
-                let val = idx.and_then(|i| record.get(i)).unwrap_or("").to_owned();
-                params.push(val);
+            let mut embed_parts: Vec<(&str, &str)> = Vec::with_capacity(embed_count);
+            for (field, idx) in fields.iter().zip(&field_indices) {
+                let raw = idx.and_then(|i| record.get(i)).unwrap_or("");
+                if field.vec_input {
+                    embed_parts.push((field.name.as_str(), raw));
+                }
+                params.push(raw.to_owned());
             }
 
-            let vec_input = assemble_vec_input(
-                vec_indices.iter().filter_map(|idx| idx.and_then(|i| record.get(i))),
-            );
-            params.push(vec_input);
-
+            params.push(assemble_vec_input(&embed_parts));
             inserted += stmt.execute(params_from_iter(params.iter()))?;
         }
     }
@@ -270,8 +286,7 @@ fn ingest_json(
     conn: &mut Connection,
     input: &ResolvedInput,
     insert_sql: &str,
-    non_vec_fields: &[&str],
-    vec_fields: &[&str],
+    fields: &[Field],
 ) -> Result<usize> {
     let reader = input.open_reader()?;
     let mut de = serde_json::Deserializer::from_reader(reader);
@@ -285,28 +300,19 @@ fn ingest_json(
             )
         })?;
 
+    let embed_count = fields.iter().filter(|f| f.vec_input).count();
     let tx = conn.transaction()?;
     let mut inserted = 0usize;
     {
         let mut stmt = tx.prepare_cached(insert_sql)?;
-        let mut params = Vec::with_capacity(non_vec_fields.len() + 1);
+        let mut params = Vec::with_capacity(fields.len() + 1);
 
         for record in &data {
-            params.clear();
-
-            for field in non_vec_fields {
-                let val = record.get(*field).map(json_value_to_string).unwrap_or_default();
-                params.push(val);
-            }
-
-            let vec_parts: Vec<String> = vec_fields
-                .iter()
-                .filter_map(|field| record.get(*field).map(json_value_to_string))
-                .collect();
-            let vec_input = assemble_vec_input(vec_parts.iter().map(String::as_str));
-            params.push(vec_input);
-
-            inserted += stmt.execute(params_from_iter(params.iter()))?;
+            let obj = record.as_object().ok_or_else(|| {
+                eyre!("JSON input '{}' must be an array of JSON objects", input.label())
+            })?;
+            let flat: HashMap<String, String> = flatten_json_object(obj).into_iter().collect();
+            inserted += insert_mapped_row(&mut stmt, fields, &flat, embed_count, &mut params)?;
         }
     }
     tx.commit()?;
@@ -314,18 +320,98 @@ fn ingest_json(
     Ok(inserted)
 }
 
-fn json_value_to_string(v: &serde_json::Value) -> String {
-    match v {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::Bool(b) => b.to_string(),
-        serde_json::Value::Null => String::new(),
-        other => other.to_string(),
+fn ingest_jsonl(
+    conn: &mut Connection,
+    input: &ResolvedInput,
+    insert_sql: &str,
+    fields: &[Field],
+) -> Result<usize> {
+    let reader = input.open_reader()?;
+    let buf_reader = BufReader::new(reader);
+    let embed_count = fields.iter().filter(|f| f.vec_input).count();
+
+    let tx = conn.transaction()?;
+    let mut inserted = 0usize;
+    {
+        let mut stmt = tx.prepare_cached(insert_sql)?;
+        let mut params = Vec::with_capacity(fields.len() + 1);
+
+        for (line_idx, line) in buf_reader.lines().enumerate() {
+            let line = line.wrap_err_with(|| {
+                format!("Failed to read line {} of '{}'", line_idx + 1, input.label())
+            })?;
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let val: serde_json::Value = serde_json::from_str(trimmed).map_err(|e| {
+                eyre!("Failed to parse JSONL '{}' line {}: {e}", input.label(), line_idx + 1)
+            })?;
+            let obj = val.as_object().ok_or_else(|| {
+                eyre!(
+                    "JSONL input '{}' line {} must be a JSON object",
+                    input.label(),
+                    line_idx + 1
+                )
+            })?;
+            let flat: HashMap<String, String> = flatten_json_object(obj).into_iter().collect();
+            inserted += insert_mapped_row(&mut stmt, fields, &flat, embed_count, &mut params)?;
+        }
     }
+    tx.commit()?;
+
+    Ok(inserted)
 }
 
-fn assemble_vec_input<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
-    parts.into_iter().map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+fn insert_mapped_row(
+    stmt: &mut rusqlite::CachedStatement<'_>,
+    fields: &[Field],
+    flat: &HashMap<String, String>,
+    embed_count: usize,
+    params: &mut Vec<String>,
+) -> Result<usize> {
+    params.clear();
+    let mut embed_parts: Vec<(&str, &str)> = Vec::with_capacity(embed_count);
+
+    for field in fields {
+        let val = flat
+            .get(field.source_key())
+            .or_else(|| flat.get(&field.name))
+            .map(String::as_str)
+            .unwrap_or("");
+        if field.vec_input {
+            embed_parts.push((field.name.as_str(), val));
+        }
+        params.push(val.to_owned());
+    }
+
+    params.push(assemble_vec_input(&embed_parts));
+    let n = stmt.execute(params_from_iter(params.iter()))?;
+    Ok(n)
+}
+
+/// Formats embedded fields into `_gulfi_vec_input`.
+/// Single-field embeddings stay plain; multi-field embeddings are labeled (`field: value`)
+/// separated by newlines so embedding models preserve column semantics.
+fn assemble_vec_input(parts: &[(&str, &str)]) -> String {
+    let non_empty: Vec<(&str, &str)> = parts
+        .iter()
+        .map(|(k, v)| (*k, v.trim()))
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+
+    if non_empty.is_empty() {
+        return String::new();
+    }
+    if parts.len() == 1 {
+        return non_empty[0].1.to_owned();
+    }
+
+    non_empty
+        .into_iter()
+        .map(|(k, v)| format!("{k}: {v}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Rebuilds and optimizes the external-content FTS5 table for `doc`.
@@ -381,22 +467,33 @@ pub fn update_vec_data(
 
     let start = Instant::now();
 
-    let embedding_inputs: Vec<(u64, String)> = {
+    let (embedding_inputs, hashes_by_id): (Vec<(u64, String)>, HashMap<u64, String>) = {
         let mut statement = conn.prepare_cached(&format!(
-            "SELECT d.id, d.vec_input
+            "SELECT d._gulfi_id, d._gulfi_vec_input, v.vec_hash
              FROM {doc_name} d
-             LEFT JOIN vec_{doc_name} v ON v.row_id = d.id
-             WHERE trim(coalesce(d.vec_input, '')) != ''
-               AND v.row_id IS NULL"
+             LEFT JOIN vec_{doc_name} v ON v.row_id = d._gulfi_id
+             WHERE trim(coalesce(d._gulfi_vec_input, '')) != ''"
         ))?;
 
         let rows = statement.query_map([], |row| {
             let id: u64 = row.get(0)?;
             let input: String = row.get(1)?;
-            Ok((id, input))
+            let existing_hash: Option<String> = row.get(2)?;
+            Ok((id, input, existing_hash))
         })?;
 
-        rows.collect::<Result<Vec<_>, _>>()?
+        let mut inputs = Vec::new();
+        let mut hashes = HashMap::new();
+        for row in rows {
+            let (id, input, existing_hash) = row?;
+            let current_hash = content_hash(&input);
+            if existing_hash.as_deref() == Some(current_hash.as_str()) {
+                continue;
+            }
+            hashes.insert(id, current_hash);
+            inputs.push((id, input));
+        }
+        (inputs, hashes)
     };
 
     if embedding_inputs.is_empty() {
@@ -483,8 +580,9 @@ pub fn update_vec_data(
     drop(result_tx);
     drop(emb_tx);
 
-    let insert_sql =
-        format!("INSERT INTO vec_{doc_name}(row_id, vec_input_embedding) VALUES (?, ?)");
+    let insert_sql = format!(
+        "INSERT OR REPLACE INTO vec_{doc_name}(row_id, vec_hash, vec_input_embedding) VALUES (?, ?, ?)"
+    );
 
     let mut expected_dim = client.dimensions;
     let mut total_inserted = 0usize;
@@ -511,8 +609,9 @@ pub fn update_vec_data(
                             expected_dim = Some(embedding.len());
                         }
                         let bytes = crate::vector::encode_f32_le(&embedding);
+                        let hash = hashes_by_id.get(&id).map(String::as_str).unwrap_or("");
                         insertions += stmt
-                            .execute(rusqlite::params![id, bytes])
+                            .execute(rusqlite::params![id, hash, bytes])
                             .wrap_err_with(|| {
                                 format!("Failed to insert embedding for row {id} in vec_{doc_name}")
                             })?;

@@ -7,9 +7,12 @@ use std::path::{Path, PathBuf};
 use eyre::{Result, bail, eyre};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::ingest::reader::profile::{
+    ColumnType, DEFAULT_PROFILE_SAMPLE_ROWS, inspect_inputs,
+};
 use crate::ingest::sqlite::validate_sql_identifier;
 
-const RESERVED_COLUMNS: &[&str] = &["id", "vec_input"];
+const RESERVED_COLUMNS: &[&str] = &["_gulfi_id", "_gulfi_vec_input"];
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Document {
@@ -21,8 +24,17 @@ pub struct Document {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Field {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_name: Option<String>,
     pub vec_input: bool,
     pub unique: bool,
+}
+
+impl Field {
+    /// Returns the original source header / flattened JSON key for this field.
+    pub fn source_key(&self) -> &str {
+        self.raw_name.as_deref().unwrap_or(&self.name)
+    }
 }
 
 impl AsRef<str> for Field {
@@ -42,14 +54,18 @@ impl Borrow<str> for Field {
 pub enum Filetype {
     Csv,
     Json,
+    Jsonl,
 }
 
 impl Filetype {
     pub fn from_extension(ext: &str) -> Result<Self> {
         match ext.to_ascii_lowercase().as_str() {
-            "csv" => Ok(Filetype::Csv),
+            "csv" | "tsv" => Ok(Filetype::Csv),
             "json" => Ok(Filetype::Json),
-            _ => Err(eyre!("Unsupported file extension: .{ext} (expected .csv or .json)")),
+            "jsonl" | "ndjson" => Ok(Filetype::Jsonl),
+            _ => Err(eyre!(
+                "Unsupported file extension: .{ext} (expected .csv, .tsv, .json, .jsonl, or .ndjson)"
+            )),
         }
     }
 
@@ -145,7 +161,10 @@ pub fn discover_sources(path: &Path) -> Result<Vec<(PathBuf, Filetype)>> {
     datasources.sort_by(|(a, _), (b, _)| a.cmp(b));
 
     if datasources.is_empty() {
-        bail!("Directory '{}' does not contain any .csv or .json files", path.display());
+        bail!(
+            "Directory '{}' does not contain any .csv, .tsv, .json, .jsonl, or .ndjson files",
+            path.display()
+        );
     }
 
     Ok(datasources)
@@ -173,8 +192,8 @@ pub fn sanitize_identifier(raw: &str) -> String {
     out
 }
 
-/// Infers a `Document` schema from one or more CSV/JSON inputs and validates
-/// `embed_cols` and `unique_cols` against the discovered columns.
+/// Infers a `Document` schema from one or more CSV/TSV/JSON/JSONL inputs using the schema
+/// profiler, auto-sanitizing headers and validating `embed_cols` (or `"auto"`) and `unique_cols`.
 pub fn infer_document_from_inputs(
     default_name: &str,
     name_override: Option<&str>,
@@ -187,7 +206,7 @@ pub fn infer_document_from_inputs(
     }
 
     if embed_cols.is_empty() {
-        bail!("At least one embedding column must be provided via --embed-cols");
+        bail!("At least one embedding column must be provided via --embed-cols (or use 'auto')");
     }
 
     let doc_name = match name_override {
@@ -200,119 +219,106 @@ pub fn infer_document_from_inputs(
         )
     })?;
 
-    let mut columns: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-
-    for input in inputs {
-        let input_cols = extract_columns(input)?;
-        for col in input_cols {
-            if seen.insert(col.clone()) {
-                columns.push(col);
-            }
-        }
-    }
-
-    if columns.is_empty() {
+    let profile = inspect_inputs(inputs, DEFAULT_PROFILE_SAMPLE_ROWS)?;
+    if profile.columns.is_empty() {
         bail!("Could not infer any columns from the provided input(s)");
     }
 
-    for col in &columns {
-        if RESERVED_COLUMNS.contains(&col.to_ascii_lowercase().as_str()) {
+    for col in &profile.columns {
+        if RESERVED_COLUMNS.contains(&col.name.to_ascii_lowercase().as_str()) {
             bail!(
-                "Column '{col}' conflicts with an internal Gulfi column name ({RESERVED_COLUMNS:?})"
+                "Column '{}' conflicts with an internal Gulfi column name ({RESERVED_COLUMNS:?})",
+                col.name
             );
         }
-        validate_sql_identifier(col)
-            .map_err(|e| eyre!("Invalid column name '{col}' in input data: {e}"))?;
+        validate_sql_identifier(&col.name)
+            .map_err(|e| eyre!("Invalid column name '{}' in input data: {e}", col.name))?;
     }
 
-    let embed_set: HashSet<&str> = embed_cols.iter().map(|s| s.trim()).collect();
-    let unique_set: HashSet<&str> = unique_cols.iter().map(|s| s.trim()).collect();
+    let resolve_col = |query: &str| -> Option<String> {
+        let q = query.trim();
+        profile
+            .columns
+            .iter()
+            .find(|c| c.name.eq_ignore_ascii_case(q) || c.raw_name.eq_ignore_ascii_case(q))
+            .map(|c| c.name.clone())
+    };
 
-    let missing_embed: Vec<&str> =
-        embed_set.iter().copied().filter(|col| !seen.contains(*col)).collect();
-    if !missing_embed.is_empty() {
-        bail!(
-            "Embedding column(s) {missing_embed:?} not found in input data. Discovered columns: {columns:?}"
-        );
+    let auto_embed =
+        embed_cols.len() == 1 && embed_cols[0].trim().eq_ignore_ascii_case("auto");
+
+    let embed_set: HashSet<String> = if auto_embed {
+        let suggested: HashSet<String> =
+            profile.columns.iter().filter(|c| c.suggested_embed).map(|c| c.name.clone()).collect();
+        if !suggested.is_empty() {
+            suggested
+        } else {
+            let fallback: HashSet<String> = profile
+                .columns
+                .iter()
+                .filter(|c| c.col_type == ColumnType::Text)
+                .map(|c| c.name.clone())
+                .collect();
+            if fallback.is_empty() {
+                profile.columns.iter().map(|c| c.name.clone()).collect()
+            } else {
+                fallback
+            }
+        }
+    } else {
+        let mut resolved = HashSet::new();
+        let mut missing = Vec::new();
+        for raw in embed_cols {
+            let trimmed = raw.trim();
+            if let Some(name) = resolve_col(trimmed) {
+                resolved.insert(name);
+            } else {
+                missing.push(trimmed);
+            }
+        }
+        if !missing.is_empty() {
+            let discovered: Vec<&str> = profile.columns.iter().map(|c| c.name.as_str()).collect();
+            bail!(
+                "Embedding column(s) {missing:?} not found in input data. Discovered columns: {discovered:?}"
+            );
+        }
+        resolved
+    };
+
+    let mut unique_set: HashSet<String> = HashSet::new();
+    let mut missing_unique = Vec::new();
+    for raw in unique_cols {
+        let trimmed = raw.trim();
+        if let Some(name) = resolve_col(trimmed) {
+            unique_set.insert(name);
+        } else {
+            missing_unique.push(trimmed);
+        }
     }
-
-    let missing_unique: Vec<&str> =
-        unique_set.iter().copied().filter(|col| !seen.contains(*col)).collect();
     if !missing_unique.is_empty() {
+        let discovered: Vec<&str> = profile.columns.iter().map(|c| c.name.as_str()).collect();
         bail!(
-            "Unique column(s) {missing_unique:?} not found in input data. Discovered columns: {columns:?}"
+            "Unique column(s) {missing_unique:?} not found in input data. Discovered columns: {discovered:?}"
         );
     }
 
-    let overlap: Vec<&str> =
-        unique_set.iter().copied().filter(|col| embed_set.contains(*col)).collect();
-    if !overlap.is_empty() {
-        bail!(
-            "Column(s) {overlap:?} cannot be both embedded (--embed-cols) and unique (--unique-cols)"
-        );
-    }
-
-    let fields = columns
+    let fields = profile
+        .columns
         .into_iter()
-        .map(|name| {
-            let is_embed = embed_set.contains(name.as_str());
-            let is_unique = unique_set.contains(name.as_str());
-            Field { name, vec_input: is_embed, unique: is_unique }
+        .map(|col| {
+            let is_embed = embed_set.contains(&col.name);
+            let is_unique = unique_set.contains(&col.name);
+            let raw_name = if col.raw_name != col.name { Some(col.raw_name) } else { None };
+            Field {
+                name: col.name,
+                raw_name,
+                vec_input: is_embed,
+                unique: is_unique,
+            }
         })
         .collect();
 
     Ok(Document { name: doc_name, fields })
-}
-
-fn extract_columns(input: &ResolvedInput) -> Result<Vec<String>> {
-    match input.filetype() {
-        Filetype::Csv => {
-            let reader = input.open_reader()?;
-            let mut csv_reader = csv::ReaderBuilder::new()
-                .flexible(true)
-                .trim(csv::Trim::All)
-                .has_headers(true)
-                .quote(b'"')
-                .from_reader(reader);
-
-            let headers = csv_reader
-                .headers()?
-                .iter()
-                .map(|h| h.trim().to_owned())
-                .filter(|h| !h.is_empty())
-                .collect();
-            Ok(headers)
-        }
-        Filetype::Json => {
-            let reader = input.open_reader()?;
-            let mut de = serde_json::Deserializer::from_reader(reader);
-            let data: Vec<serde_json::Value> =
-                serde_path_to_error::deserialize(&mut de).map_err(|e| {
-                    eyre!(
-                        "Failed to parse JSON input '{}' at '{}': {}",
-                        input.label(),
-                        e.path(),
-                        e.inner()
-                    )
-                })?;
-            let mut cols = Vec::new();
-            let mut seen = HashSet::new();
-
-            for item in &data {
-                let obj = item.as_object().ok_or_else(|| {
-                    eyre!("JSON input '{}' must be an array of JSON objects", input.label())
-                })?;
-                for key in obj.keys() {
-                    if seen.insert(key.clone()) {
-                        cols.push(key.clone());
-                    }
-                }
-            }
-
-            Ok(cols)
-        }
-    }
 }
 
 fn to_lowercase<'de, D>(deserializer: D) -> Result<String, D::Error>

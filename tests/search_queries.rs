@@ -153,6 +153,7 @@ another@x.com,Salta,completely different topic\n"
         vec![
             "email",
             "city",
+            "bio",
             "input",
             "vec_rank",
             "fts_rank",
@@ -165,9 +166,9 @@ another@x.com,Salta,completely different topic\n"
 
     let row = &result.rows[0];
     assert_eq!(row[0], "match_target@x.com");
-    let combined_rank: f64 = row[5].parse().expect("combined_rank float");
-    let vec_distance: f64 = row[6].parse().expect("vec_distance float");
-    let fts_score: f64 = row[7].parse().expect("fts_score float");
+    let combined_rank: f64 = row[6].parse().expect("combined_rank float");
+    let vec_distance: f64 = row[7].parse().expect("vec_distance float");
+    let fts_score: f64 = row[8].parse().expect("fts_score float");
     assert!(combined_rank > 0.0, "combined_rank must be positive");
     assert!((vec_distance - 1.0).abs() < 1e-3, "orthogonal vectors must have cosine distance 1.0");
     assert!(fts_score > 0.0, "fts_score must be positive");
