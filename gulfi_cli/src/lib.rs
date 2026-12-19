@@ -1,5 +1,6 @@
 pub mod clierror;
 mod commands;
+pub mod osc7501;
 pub use clierror::*;
 pub use commands::*;
 pub use gulfi_server::configuration::get_configuration;

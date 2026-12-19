@@ -1,11 +1,12 @@
 use gulfi_server::{
     configuration::{Settings, get_configuration},
-    startup::run_server,
+    startup::run_server_with_hook,
     telemetry::{get_subscriber, init_subscriber},
 };
 use std::{net::IpAddr, path::PathBuf, time::Instant};
 
 use crate::CliError;
+use crate::osc7501::ProgramStatus;
 
 pub struct ServerOverrides {
     interface: Option<IpAddr>,
@@ -56,7 +57,22 @@ pub fn start_server(
         .enable_all()
         .build()?;
 
-    rt.block_on(run_server(configuration, start, open))?;
+    ProgramStatus::working("Starting server...").emit();
 
-    Ok(())
+    let result = rt.block_on(run_server_with_hook(configuration, start, open, |url| {
+        let msg = format!("Serving at {url}");
+        ProgramStatus::idle(&msg).emit();
+    }));
+
+    match result {
+        Ok(()) => {
+            ProgramStatus::clear().emit();
+            Ok(())
+        }
+        Err(err) => {
+            let msg = format!("Server failed: {err}");
+            ProgramStatus::error(&msg).emit();
+            Err(err.into())
+        }
+    }
 }

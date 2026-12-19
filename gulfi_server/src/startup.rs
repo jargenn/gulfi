@@ -311,7 +311,15 @@ pub fn build_server(listener: TcpListener, state: ServerState) -> Result<Serve<R
     Ok(axum::serve(listener, router))
 }
 
-pub async fn run_server(configuration: Settings, start: Instant, open: bool) -> Result<()> {
+pub async fn run_server_with_hook<F>(
+    configuration: Settings,
+    start: Instant,
+    open: bool,
+    on_ready: F,
+) -> Result<()>
+where
+    F: FnOnce(&str),
+{
     match Application::build(&configuration).await {
         Ok(app) => {
             let url = format!("http://{}:{}", app.host(), app.port());
@@ -333,6 +341,8 @@ pub async fn run_server(configuration: Settings, start: Instant, open: bool) -> 
                 url.bright_cyan().underline()
             );
 
+            on_ready(&url);
+
             if open && webbrowser::open_browser(webbrowser::Browser::Default, &url).is_ok() {
                 info!("App will open on default browser if enabled");
             }
@@ -348,4 +358,8 @@ pub async fn run_server(configuration: Settings, start: Instant, open: bool) -> 
         }
     }
     Ok(())
+}
+
+pub async fn run_server(configuration: Settings, start: Instant, open: bool) -> Result<()> {
+    run_server_with_hook(configuration, start, open, |_| {}).await
 }

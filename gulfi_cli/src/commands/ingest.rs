@@ -16,6 +16,7 @@ use gulfi_types::embedding_events::{EmbeddingEvent, EmbeddingEventKind};
 use secrecy::ExposeSecret;
 
 use crate::CliError;
+use crate::osc7501::ProgramStatus;
 
 pub fn handle<P: AsRef<Path>>(
     db_path: P,
@@ -49,6 +50,9 @@ pub fn handle<P: AsRef<Path>>(
     let (tx, rx) = mpsc::channel::<IngestEvent>();
     let ui_handle = spawn_cli_progress_listener(rx);
 
+    let start_msg = format!("Ingesting {}...", source_path.display());
+    ProgramStatus::working(&start_msg).emit();
+
     let result = run_ingest(
         &mut conn,
         IngestSource::Path(source_path.to_path_buf()),
@@ -59,9 +63,22 @@ pub fn handle<P: AsRef<Path>>(
 
     let _ = ui_handle.join();
 
-    let report = result?;
-    eprint!("{}", format_summary(&report));
-    Ok(report)
+    match result {
+        Ok(report) => {
+            let done_msg = format!(
+                "Ingested '{}' ({} rows)",
+                report.document.name, report.rows_inserted
+            );
+            ProgramStatus::done(&done_msg).emit();
+            eprint!("{}", format_summary(&report));
+            Ok(report)
+        }
+        Err(err) => {
+            let err_msg = format!("Ingest failed: {err}");
+            ProgramStatus::error(&err_msg).emit();
+            Err(err.into())
+        }
+    }
 }
 
 pub fn format_summary(report: &IngestReport) -> String {
@@ -169,24 +186,69 @@ fn spawn_cli_progress_listener(rx: Receiver<IngestEvent>) -> JoinHandle<()> {
         let mut states: BTreeMap<usize, ChunkStatus> = BTreeMap::new();
         let mut order: VecDeque<usize> = VecDeque::new();
         let mut max_lines: usize = 0;
+        let mut total_chunks: usize = 0;
+        let mut completed_chunks: usize = 0;
+        let mut active_doc = String::new();
 
         while let Ok(event) = rx.recv() {
             if let Some(line) = format_event(&event) {
                 eprintln!("{line}");
             }
             match event {
-                IngestEvent::VecStarted { chunks, .. } => {
+                IngestEvent::FileProcessed { name, rows, .. } => {
+                    let msg = format!("Loaded {rows} rows from {name}");
+                    ProgramStatus::working(&msg).emit();
+                }
+                IngestEvent::FtsStarted { doc_name } => {
+                    let msg = format!("Rebuilding fts_{doc_name}");
+                    ProgramStatus::working(&msg).emit();
+                }
+                IngestEvent::VecStarted {
+                    doc_name, chunks, ..
+                } => {
+                    active_doc = doc_name;
+                    total_chunks = chunks;
+                    completed_chunks = 0;
+                    let msg = format!("Embedding {active_doc} (0/{total_chunks} chunks)");
+                    ProgramStatus::working(&msg).with_progress(0).emit();
+
                     max_lines = chunks.min(16);
                     for _ in 0..max_lines {
                         eprintln!();
                     }
                 }
                 IngestEvent::Embedding(emb_event) => {
+                    let job = emb_event.proc_id;
+                    let is_rate_limited = match &emb_event.kind {
+                        EmbeddingEventKind::RateLimit {
+                            attempt,
+                            max_attempts,
+                        } => Some((*attempt, *max_attempts)),
+                        _ => None,
+                    };
+                    let new_status = ChunkStatus::from(emb_event);
+
+                    let was_completed =
+                        matches!(states.get(&job), Some(ChunkStatus::Completed { .. }));
+                    let now_completed = matches!(new_status, ChunkStatus::Completed { .. });
+                    if !was_completed && now_completed && total_chunks > 0 {
+                        completed_chunks += 1;
+                        let pct = ((completed_chunks * 100) / total_chunks).min(100) as u8;
+                        let msg = format!(
+                            "Embedding {active_doc} ({completed_chunks}/{total_chunks} chunks)"
+                        );
+                        ProgramStatus::working(&msg).with_progress(pct).emit();
+                    } else if let Some((attempt, max_attempts)) = is_rate_limited
+                        && total_chunks > 0
+                    {
+                        let pct = ((completed_chunks * 100) / total_chunks).min(100) as u8;
+                        let msg = format!("Rate limited, retrying ({attempt}/{max_attempts})");
+                        ProgramStatus::working(&msg).with_progress(pct).emit();
+                    }
+
                     if max_lines == 0 {
                         continue;
                     }
-                    let job = emb_event.proc_id;
-                    let new_status = ChunkStatus::from(emb_event);
 
                     if !states.contains_key(&job) {
                         order.push_back(job);

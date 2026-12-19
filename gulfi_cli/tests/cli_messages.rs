@@ -6,6 +6,7 @@ use gulfi_cli::{
     documents::{format_delete_not_found, format_delete_success},
     ingest::{format_event, format_summary},
     list::{format_documents_json, format_documents_pretty},
+    osc7501::{BlockedKind, ProgramStatus},
 };
 use gulfi_ingest::{Document, Field, IngestEvent, IngestReport, SyncStatistics};
 
@@ -199,5 +200,60 @@ Options:
       --concurrency <CONCURRENCY>  Maximum number of concurrent OpenAI embedding requests [default: 4]
   -h, --help                       Print help
 "#]],
+    );
+}
+
+#[test]
+fn osc7501_sequences() {
+    // Spec-conformance check against the canonical example from the OSC 7501 docs:
+    // https://www.superlogical.com/rex/docs/build/program-status
+    let blocked = ProgramStatus::blocked(
+        BlockedKind::Permission,
+        "Apply 3 to add, 1 to change, 0 to destroy?",
+    )
+    .with_app("terraform");
+    check(
+        blocked.format_sequence().escape_debug(),
+        expect![[r#"\u{1b}]7501;state=blocked:kind=permission:app=terraform:msg=QXBwbHkgMyB0byBhZGQsIDEgdG8gY2hhbmdlLCAwIHRvIGRlc3Ryb3k/\u{1b}\\"#]],
+    );
+
+    let working = ProgramStatus::working("Embedding docs (2/4 chunks)")
+        .with_id("ingest/vec")
+        .with_progress(50);
+    check(
+        working.format_sequence().escape_debug(),
+        expect![[r#"\u{1b}]7501;state=working:app=gulfi:id=ingest/vec:progress=50:msg=RW1iZWRkaW5nIGRvY3MgKDIvNCBjaHVua3Mp\u{1b}\\"#]],
+    );
+
+    let clamped = ProgramStatus::working("Almost done").with_progress(150);
+    check(
+        clamped.format_sequence().escape_debug(),
+        expect![[r#"\u{1b}]7501;state=working:app=gulfi:progress=100:msg=QWxtb3N0IGRvbmU=\u{1b}\\"#]],
+    );
+
+    check(
+        ProgramStatus::idle("Serving at http://127.0.0.1:3000")
+            .format_sequence()
+            .escape_debug(),
+        expect![[r#"\u{1b}]7501;state=idle:app=gulfi:msg=U2VydmluZyBhdCBodHRwOi8vMTI3LjAuMC4xOjMwMDA=\u{1b}\\"#]],
+    );
+
+    check(
+        ProgramStatus::done("Ingested 'articles' (42 rows)")
+            .format_sequence()
+            .escape_debug(),
+        expect![[r#"\u{1b}]7501;state=done:app=gulfi:msg=SW5nZXN0ZWQgJ2FydGljbGVzJyAoNDIgcm93cyk=\u{1b}\\"#]],
+    );
+
+    check(
+        ProgramStatus::error("Ingest failed")
+            .format_sequence()
+            .escape_debug(),
+        expect![[r#"\u{1b}]7501;state=error:app=gulfi:msg=SW5nZXN0IGZhaWxlZA==\u{1b}\\"#]],
+    );
+
+    check(
+        ProgramStatus::clear().format_sequence().escape_debug(),
+        expect![[r#"\u{1b}]7501;state=clear:app=gulfi\u{1b}\\"#]],
     );
 }
