@@ -1,12 +1,11 @@
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::{
     body::Body,
     http::{Method, Request, StatusCode, header},
 };
-use gulfi::ingest::{
-    Document, IngestReport, ensure_catalog_table, pool::AsyncConnectionPool, spawn_vec_connection,
-};
+use gulfi::ingest::{Document, IngestReport, ensure_catalog_table, open_connection};
 use gulfi::embeddings::OpenAIClient;
 use gulfi::server::startup::{ServerState, build_router};
 use http_body_util::BodyExt;
@@ -16,14 +15,11 @@ use tower::ServiceExt;
 fn test_state() -> (ServerState, std::path::PathBuf) {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
     let db_path = std::env::temp_dir().join(format!("gulfi_server_test_{nanos}.db"));
-    let pool = AsyncConnectionPool::new(2, || spawn_vec_connection(&db_path)).expect("pool");
-    {
-        let conn = pool.try_acquire().expect("conn");
-        ensure_catalog_table(&conn).expect("catalog table");
-    }
+    let conn = open_connection(&db_path).expect("conn");
+    ensure_catalog_table(&conn).expect("catalog table");
     let state = ServerState {
         embeddings_provider: OpenAIClient::new("test-key".into(), "http://127.0.0.1:1".into()),
-        pool,
+        db: Arc::new(Mutex::new(conn)),
         embeddings_cache: Cache::builder().time_to_live(Duration::from_secs(60)).build(),
     };
     (state, db_path)

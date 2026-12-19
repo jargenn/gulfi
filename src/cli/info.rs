@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::ingest::spawn_vec_connection;
+use crate::ingest::open_connection;
 
 #[derive(Debug, Clone)]
 pub struct StartupInfo {
@@ -13,21 +13,17 @@ pub struct StartupInfo {
     pub cc: &'static str,
     pub linker: &'static str,
     pub sqlite_version: Option<String>,
-    pub sqlite_vec_version: Option<String>,
+    pub vector_engine: &'static str,
     pub db_path: Option<String>,
 }
 
 impl StartupInfo {
     pub fn collect(db_path: Option<&Path>) -> Self {
-        let (sqlite_version, sqlite_vec_version) = db_path
-            .and_then(|p| spawn_vec_connection(p).ok())
+        let sqlite_version = db_path
+            .and_then(|p| open_connection(p).ok())
             .and_then(|conn| {
-                conn.query_row("SELECT sqlite_version(), vec_version()", [], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })
-                .ok()
-            })
-            .map_or((None, None), |(s, v)| (Some(s), Some(v)));
+                conn.query_row("SELECT sqlite_version()", [], |row| row.get::<_, String>(0)).ok()
+            });
 
         Self {
             version: env!("CARGO_PKG_VERSION"),
@@ -38,7 +34,7 @@ impl StartupInfo {
             cc: env!("BUILD_CC"),
             linker: env!("BUILD_LINKER"),
             sqlite_version,
-            sqlite_vec_version,
+            vector_engine: "pure-rust cosine",
             db_path: db_path.map(|p| p.display().to_string()),
         }
     }
@@ -64,8 +60,8 @@ impl StartupInfo {
         let _ = writeln!(out, "  cc:     {}", self.cc);
         let _ = writeln!(out, "  linker: {}", self.linker);
 
-        if let (Some(sqlite), Some(vec)) = (&self.sqlite_version, &self.sqlite_vec_version) {
-            let _ = writeln!(out, "  sqlite: v{sqlite} (sqlite-vec {vec})");
+        if let Some(sqlite) = &self.sqlite_version {
+            let _ = writeln!(out, "  sqlite: v{sqlite} (vector: {})", self.vector_engine);
         }
         if let Some(db_path) = &self.db_path {
             let _ = writeln!(out, "  db:     {db_path}");

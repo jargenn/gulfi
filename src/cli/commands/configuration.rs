@@ -16,7 +16,6 @@ embedding_provider:
     endpoint_url: "https://api.openai.com/v1/embeddings"
     auth_token: "your-secret-token-here"
 db_settings:
-    pool_size: "10"
     path: "./gulfi.db"
 "#;
 

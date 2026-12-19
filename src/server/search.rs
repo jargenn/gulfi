@@ -1,15 +1,20 @@
-use std::{collections::BTreeMap, convert::Infallible, fmt::Write as _, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    convert::Infallible,
+    fmt::Write as _,
+    sync::Arc,
+};
 
 use axum::response::{Sse, sse::Event};
 use futures::Stream;
 use crate::ingest::Document;
 use crate::query::{Constraint, Filter, Query};
 use crate::types::SearchStrategy;
+use crate::vector::search_top_k;
 use reqwest::Client;
-use rusqlite::{ToSql, types::ValueRef};
+use rusqlite::{Connection, ToSql, types::ValueRef};
 use serde::{Deserialize, Serialize};
-use tracing::{error, info_span, instrument};
-use zerocopy::IntoBytes;
+use tracing::{info_span, instrument};
 
 use crate::server::{into_http::HttpError, startup::ServerState};
 
@@ -124,12 +129,16 @@ async fn prepare_search(
     state: &ServerState,
     params: &SearchParams,
 ) -> Result<StreamSearch, HttpError> {
-    let conn = state.pool.acquire().await?;
-    let document = crate::ingest::get_document(&conn, &params.document)
-        .map_err(HttpError::from_report)?
-        .ok_or_else(|| {
-            HttpError::missing_document(format!("Document {} not found", params.document))
-        })?;
+    let doc_name = params.document.clone();
+    let document = state
+        .with_db(move |conn| {
+            crate::ingest::get_document(conn, &doc_name)
+                .map_err(HttpError::from_report)?
+                .ok_or_else(|| {
+                    HttpError::missing_document(format!("Document {doc_name} not found"))
+                })
+        })
+        .await?;
 
     let structured_filters: Vec<Filter> = match &params.filters {
         Some(raw) if !raw.trim().is_empty() => {
@@ -173,13 +182,6 @@ async fn stream_results(
     state: ServerState,
     batch_size: usize,
 ) -> eyre::Result<tokio::sync::mpsc::Receiver<Result<StreamMessage, eyre::Error>>> {
-    let pool = state.pool.clone();
-    let conn_handle = {
-        let span = info_span!("conn.acquire");
-        let _guard = span.enter();
-        pool.acquire().await?
-    };
-
     let query_emb = {
         let span = info_span!("query.embedding");
         let _guard = span.enter();
@@ -192,89 +194,42 @@ async fn stream_results(
 
     let (result_tx, result_rx) =
         tokio::sync::mpsc::channel::<Result<StreamMessage, eyre::Error>>(batch_size * 2);
-    let (meta_tx, meta_rx) = tokio::sync::oneshot::channel::<Result<Vec<String>, eyre::Error>>();
-    let (tx, mut rx) =
-        tokio::sync::mpsc::channel::<Result<Vec<String>, rusqlite::Error>>(batch_size * 2);
-
-    tokio::task::spawn_blocking(move || -> eyre::Result<()> {
-        let (sql, named_params) = match build_query(&search, query_emb) {
-            Ok(built) => built,
-            Err(e) => {
-                let _ = meta_tx.send(Err(eyre::eyre!("{e}")));
-                return Ok(());
-            }
-        };
-
-        let mut stmt = match conn_handle.prepare_cached(&sql) {
-            Ok(s) => s,
-            Err(e) => {
-                let _ = meta_tx.send(Err(eyre::eyre!("Database error: {e}")));
-                return Ok(());
-            }
-        };
-
-        let columns: Vec<String> = stmt.column_names().into_iter().map(str::to_owned).collect();
-        if meta_tx.send(Ok(columns)).is_err() {
-            return Ok(());
-        }
-
-        let named_refs: Vec<(&str, &dyn ToSql)> =
-            named_params.iter().map(|(k, v)| (k.as_str(), v as &dyn ToSql)).collect();
-
-        let span = info_span!("search.query");
-        let _guard = span.enter();
-
-        let rows = stmt.query_map(named_refs.as_slice(), process_row_to_strings)?;
-
-        for row_result in rows {
-            if tx.blocking_send(row_result).is_err() {
-                break;
-            }
-        }
-        Ok(())
-    });
 
     tokio::spawn(async move {
-        match meta_rx.await {
-            Ok(Ok(columns)) => {
-                if result_tx.send(Ok(StreamMessage::Metadata { columns })).await.is_err() {
-                    return;
-                }
-            }
-            Ok(Err(err)) => {
-                let _ = result_tx.send(Err(err)).await;
+        let search_result = state
+            .with_db(move |conn| {
+                let span = info_span!("search.query");
+                let _guard = span.enter();
+                execute_search(conn, &search, query_emb)
+            })
+            .await;
+
+        let search_result = match search_result {
+            Ok(res) => res,
+            Err(err) => {
+                let _ = result_tx.send(Err(eyre::eyre!("{err}"))).await;
                 return;
             }
-            Err(_) => {
-                let _ = result_tx.send(Err(eyre::eyre!("Search worker exited unexpectedly"))).await;
-                return;
-            }
+        };
+
+        if result_tx
+            .send(Ok(StreamMessage::Metadata { columns: search_result.columns }))
+            .await
+            .is_err()
+        {
+            return;
         }
 
-        let mut batch = Vec::with_capacity(batch_size);
-
-        while let Some(row_result) = rx.recv().await {
-            match row_result {
-                Ok(row_data) => {
-                    batch.push(row_data);
-
-                    if batch.len() >= batch_size {
-                        let batch_msg = StreamMessage::Rows { data: std::mem::take(&mut batch) };
-                        if result_tx.send(Ok(batch_msg)).await.is_err() {
-                            break;
-                        }
-                    }
-                }
-                Err(e) => {
-                    error!("sqlite row error: {e:?}");
-                    let _ = result_tx.send(Err(eyre::eyre!("Database error: {e}"))).await;
-                    break;
-                }
+        let batch_size = batch_size.max(1);
+        let mut iter = search_result.rows.into_iter();
+        loop {
+            let batch: Vec<Vec<String>> = iter.by_ref().take(batch_size).collect();
+            if batch.is_empty() {
+                break;
             }
-        }
-        if !batch.is_empty() {
-            let batch_msg = StreamMessage::Rows { data: std::mem::take(&mut batch) };
-            let _ = result_tx.send(Ok(batch_msg)).await;
+            if result_tx.send(Ok(StreamMessage::Rows { data: batch })).await.is_err() {
+                break;
+            }
         }
     });
 
@@ -334,18 +289,50 @@ pub fn build_fts_match_expr(raw: &str) -> String {
     }
 }
 
-pub fn build_query(
-    search: &StreamSearch,
-    query_emb: Option<Arc<Vec<f32>>>,
-) -> Result<(String, Vec<(String, SqlParam)>), HttpError> {
-    let result = match search.strategy {
-        SearchStrategy::Fts => build_fts_query(search),
-        SearchStrategy::ReciprocalRankFusion => build_rrf_query(search, query_emb)?,
-    };
-    Ok(result)
+const RRF_K: f64 = 60.0;
+
+#[derive(Debug, Clone)]
+pub struct SearchResult {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<String>>,
 }
 
-fn build_fts_query(search: &StreamSearch) -> (String, Vec<(String, SqlParam)>) {
+pub fn execute_search(
+    conn: &Connection,
+    search: &StreamSearch,
+    query_emb: Option<Arc<Vec<f32>>>,
+) -> Result<SearchResult, HttpError> {
+    match search.strategy {
+        SearchStrategy::Fts => execute_fts_search(conn, search),
+        SearchStrategy::ReciprocalRankFusion => execute_rrf_search(conn, search, query_emb),
+    }
+}
+
+fn execute_fts_search(conn: &Connection, search: &StreamSearch) -> Result<SearchResult, HttpError> {
+    let doc_name = &search.document.name;
+    let (sql, named_params) = build_fts_query(search);
+    let mut stmt = conn.prepare_cached(&sql).map_err(|e| HttpError::Internal {
+        err: format!("Failed to prepare FTS query for '{doc_name}': {e}"),
+    })?;
+
+    let columns: Vec<String> = stmt.column_names().into_iter().map(str::to_owned).collect();
+    let named_refs: Vec<(&str, &dyn ToSql)> =
+        named_params.iter().map(|(k, v)| (k.as_str(), v as &dyn ToSql)).collect();
+
+    let rows = stmt
+        .query_map(named_refs.as_slice(), process_row_to_strings)
+        .map_err(|e| HttpError::Internal {
+            err: format!("Failed to execute FTS query for '{doc_name}': {e}"),
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| HttpError::Internal {
+            err: format!("Failed to read FTS result rows for '{doc_name}': {e}"),
+        })?;
+
+    Ok(SearchResult { columns, rows })
+}
+
+pub fn build_fts_query(search: &StreamSearch) -> (String, Vec<(String, SqlParam)>) {
     let doc_name = &search.document.name;
     let mut fields = String::new();
     for field in &search.document.fields {
@@ -373,91 +360,175 @@ fn build_fts_query(search: &StreamSearch) -> (String, Vec<(String, SqlParam)>) {
     (sql, params)
 }
 
-fn build_rrf_query(
+#[derive(Default)]
+struct RrfEntry {
+    vec_rank: Option<i64>,
+    vec_distance: Option<f64>,
+    fts_rank: Option<i64>,
+    fts_score: Option<f64>,
+}
+
+fn execute_rrf_search(
+    conn: &Connection,
     search: &StreamSearch,
     query_emb: Option<Arc<Vec<f32>>>,
-) -> Result<(String, Vec<(String, SqlParam)>), HttpError> {
+) -> Result<SearchResult, HttpError> {
     let embedding = query_emb
         .ok_or_else(|| HttpError::Internal { err: "failed to create embedding".to_owned() })?;
-    let embedding = embedding.as_bytes().to_vec();
 
     let doc_name = &search.document.name;
-    let mut fields = String::new();
-    for field in &search.document.fields {
-        if !field.vec_input {
-            let _ = write!(fields, "{doc_name}.\"{}\", ", field.name);
+    let non_vec_fields: Vec<&str> = search
+        .document
+        .fields
+        .iter()
+        .filter(|field| !field.vec_input)
+        .map(|field| field.name.as_str())
+        .collect();
+
+    let mut columns: Vec<String> = non_vec_fields.iter().map(|f| (*f).to_owned()).collect();
+    columns.extend([
+        "input".to_owned(),
+        "vec_rank".to_owned(),
+        "fts_rank".to_owned(),
+        "combined_rank".to_owned(),
+        "vec_distance".to_owned(),
+        "fts_score".to_owned(),
+    ]);
+
+    let (conditions, filter_params) = build_conditions(doc_name, search.query.constraints.as_ref());
+    let filter_where = if conditions.is_empty() { None } else { Some(conditions.join(" and ")) };
+    let filter_refs: Vec<(&str, &dyn ToSql)> =
+        filter_params.iter().map(|(k, v)| (k.as_str(), v as &dyn ToSql)).collect();
+
+    // 1. Vector top-k (pure Rust exact cosine with SQL pre-filtering)
+    let vec_matches = search_top_k(
+        conn,
+        doc_name,
+        &embedding,
+        search.k_neighbors as usize,
+        filter_where.as_deref(),
+        filter_refs.as_slice(),
+    )
+    .map_err(|e| HttpError::Internal { err: format!("Vector search error: {e}") })?;
+
+    // 2. FTS5 matches (with the same SQL pre-filtering)
+    let fts_sql = match &filter_where {
+        Some(where_clause) => format!(
+            "select rowid as row_id, row_number() over (order by rank) as rank_number, -rank as score
+             from fts_{doc_name}
+             where vec_input match :query
+               and rowid in (select id from {doc_name} where {where_clause})"
+        ),
+        None => format!(
+            "select rowid as row_id, row_number() over (order by rank) as rank_number, -rank as score
+             from fts_{doc_name}
+             where vec_input match :query"
+        ),
+    };
+
+    let fts_query_param = SqlParam::Text(build_fts_match_expr(&search.query.query));
+    let mut fts_refs: Vec<(&str, &dyn ToSql)> = Vec::with_capacity(filter_refs.len() + 1);
+    fts_refs.push((":query", &fts_query_param));
+    fts_refs.extend_from_slice(&filter_refs);
+
+    let fts_matches: Vec<(i64, i64, f64)> = {
+        let mut stmt = conn.prepare_cached(&fts_sql).map_err(|e| HttpError::Internal {
+            err: format!("Failed to prepare RRF FTS query for '{doc_name}': {e}"),
+        })?;
+        stmt.query_map(fts_refs.as_slice(), |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, f64>(2)?))
+        })
+        .map_err(|e| HttpError::Internal {
+            err: format!("Failed to execute RRF FTS query for '{doc_name}': {e}"),
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| HttpError::Internal {
+            err: format!("Failed to read RRF FTS rows for '{doc_name}': {e}"),
+        })?
+    };
+
+    // 3. Reciprocal Rank Fusion in Rust
+    let mut fused: HashMap<i64, RrfEntry> =
+        HashMap::with_capacity(vec_matches.len() + fts_matches.len());
+
+    for vm in vec_matches {
+        let entry = fused.entry(vm.row_id).or_default();
+        entry.vec_rank = Some(vm.rank_number);
+        entry.vec_distance = Some(vm.distance);
+    }
+
+    for (row_id, rank_number, score) in fts_matches {
+        let entry = fused.entry(row_id).or_default();
+        entry.fts_rank = Some(rank_number);
+        entry.fts_score = Some(score);
+    }
+
+    if fused.is_empty() {
+        return Ok(SearchResult { columns, rows: Vec::new() });
+    }
+
+    let weight_fts = f64::from(search.weight_fts);
+    let weight_vec = f64::from(search.weight_vec);
+
+    let mut ranked: Vec<(i64, RrfEntry, f64)> = fused
+        .into_iter()
+        .map(|(row_id, entry)| {
+            let fts_term = entry.fts_rank.map_or(0.0, |r| 1.0 / (RRF_K + r as f64)) * weight_fts;
+            let vec_term = entry.vec_rank.map_or(0.0, |r| 1.0 / (RRF_K + r as f64)) * weight_vec;
+            (row_id, entry, fts_term + vec_term)
+        })
+        .collect();
+
+    ranked.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+
+    // 4. Fetch display columns for matched row_ids in a single SQLite query
+    let mut fields_select = String::new();
+    for field in &non_vec_fields {
+        let _ = write!(fields_select, "{doc_name}.\"{field}\", ");
+    }
+    let placeholders = vec!["?"; ranked.len()].join(", ");
+    let fetch_sql = format!(
+        "select {doc_name}.id, {fields_select}{doc_name}.vec_input from {doc_name} where {doc_name}.id in ({placeholders})"
+    );
+
+    let id_params: Vec<i64> = ranked.iter().map(|(id, _, _)| *id).collect();
+    let mut row_fields_map: HashMap<i64, Vec<String>> = HashMap::with_capacity(ranked.len());
+    {
+        let mut stmt = conn.prepare(&fetch_sql).map_err(|e| HttpError::Internal {
+            err: format!("Failed to prepare row fetch query for '{doc_name}': {e}"),
+        })?;
+        let mut rows = stmt
+            .query(rusqlite::params_from_iter(id_params.iter()))
+            .map_err(|e| HttpError::Internal {
+                err: format!("Failed to execute row fetch query for '{doc_name}': {e}"),
+            })?;
+        while let Some(row) = rows.next().map_err(|e| HttpError::Internal {
+            err: format!("Failed to read fetched row for '{doc_name}': {e}"),
+        })? {
+            let id: i64 = row.get(0).map_err(|e| HttpError::Internal {
+                err: format!("Failed to read row id for '{doc_name}': {e}"),
+            })?;
+            let all_vals = process_row_to_strings(row).map_err(|e| HttpError::Internal {
+                err: format!("Failed to format display columns for row {id} in '{doc_name}': {e}"),
+            })?;
+            row_fields_map.insert(id, all_vals.into_iter().skip(1).collect());
         }
     }
 
-    let (conditions, filter_params) = build_conditions(doc_name, search.query.constraints.as_ref());
-    let has_filters = !conditions.is_empty();
+    let mut out_rows = Vec::with_capacity(ranked.len());
+    for (row_id, entry, combined_rank) in ranked {
+        let Some(mut vals) = row_fields_map.remove(&row_id) else {
+            continue;
+        };
+        vals.push(entry.vec_rank.map_or_else(String::new, |r| r.to_string()));
+        vals.push(entry.fts_rank.map_or_else(String::new, |r| r.to_string()));
+        vals.push(format!("{combined_rank:.3}"));
+        vals.push(entry.vec_distance.map_or_else(String::new, |d| format!("{d:.3}")));
+        vals.push(entry.fts_score.map_or_else(String::new, |s| format!("{s:.3}")));
+        out_rows.push(vals);
+    }
 
-    let mut params: Vec<(String, SqlParam)> = vec![
-        (":embedding".to_owned(), SqlParam::Blob(embedding)),
-        (":k".to_owned(), SqlParam::Int(search.k_neighbors as i64)),
-        (":query".to_owned(), SqlParam::Text(build_fts_match_expr(&search.query.query))),
-        (":rrf_k".to_owned(), SqlParam::Int(60)),
-        (":weight_fts".to_owned(), SqlParam::Float(f64::from(search.weight_fts))),
-        (":weight_vec".to_owned(), SqlParam::Float(f64::from(search.weight_vec))),
-    ];
-    params.extend(filter_params);
-
-    let filtered_cte = if has_filters {
-        format!(
-            "filtered_ids as (\n    select id from {doc_name} where {}\n),\n",
-            conditions.join(" and ")
-        )
-    } else {
-        String::new()
-    };
-
-    let vec_filter = if has_filters {
-        " and row_id in (select id from filtered_ids)"
-    } else {
-        ""
-    };
-
-    let fts_filter = if has_filters {
-        " and rowid in (select id from filtered_ids)"
-    } else {
-        ""
-    };
-
-    let sql = format!(
-        "with {filtered_cte}vec_matches as (
-            select
-                row_id,
-                row_number() over (order by distance) as rank_number,
-                distance
-            from vec_{doc_name}
-            where vec_input_embedding match :embedding
-              and k = :k{vec_filter}
-        ),
-        fts_matches as (
-            select
-                rowid as row_id,
-                row_number() over (order by rank) as rank_number,
-                -rank as score
-            from fts_{doc_name}
-            where vec_input match :query{fts_filter}
-        )
-        select
-            {fields}{doc_name}.vec_input as input,
-            vec_matches.rank_number as vec_rank,
-            fts_matches.rank_number as fts_rank,
-            (
-                coalesce(1.0 / (:rrf_k + fts_matches.rank_number), 0.0) * :weight_fts +
-                coalesce(1.0 / (:rrf_k + vec_matches.rank_number), 0.0) * :weight_vec
-            ) as combined_rank,
-            vec_matches.distance as vec_distance,
-            fts_matches.score as fts_score
-        from fts_matches
-        full outer join vec_matches on vec_matches.row_id = fts_matches.row_id
-        join {doc_name} on {doc_name}.id = coalesce(fts_matches.row_id, vec_matches.row_id)
-        order by combined_rank desc;"
-    );
-
-    Ok((sql, params))
+    Ok(SearchResult { columns, rows: out_rows })
 }
 
 fn build_conditions(

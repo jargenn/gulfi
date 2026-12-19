@@ -1,23 +1,17 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::{
-    Arc, Mutex, Once,
+    Arc, Mutex,
     mpsc::{self, Sender},
 };
 use std::time::{Duration, Instant};
 
 use csv::ReaderBuilder;
-use eyre::{Result, bail, eyre};
+use eyre::{Result, WrapErr, bail, eyre};
 use crate::embeddings::OpenAIClient;
 use crate::types::embedding_events::EmbeddingEvent;
-use rusqlite::{
-    Connection,
-    ffi::{sqlite3, sqlite3_api_routines, sqlite3_auto_extension},
-    params_from_iter,
-};
+use rusqlite::{Connection, params_from_iter};
 use serde::{Deserialize, Serialize};
-use sqlite_vec::sqlite3_vec_init;
-use zerocopy::IntoBytes;
 
 use crate::ingest::pipeline::IngestEvent;
 use crate::ingest::reader::{Document, Filetype, ResolvedInput};
@@ -30,8 +24,6 @@ const KEYWORDS: &[&str] = &[
     "INDEX", "TRIGGER", "VIRTUAL", "VALUES",
 ];
 
-static VEC_EXT_INIT: Once = Once::new();
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncStatistics {
     pub total_inserted: usize,
@@ -39,14 +31,7 @@ pub struct SyncStatistics {
     pub time_elapsed: u128,
 }
 
-pub fn spawn_vec_connection<P: AsRef<Path>>(db_path: P) -> Result<Connection, rusqlite::Error> {
-    VEC_EXT_INIT.call_once(|| unsafe {
-        sqlite3_auto_extension(Some(std::mem::transmute::<
-            *const (),
-            unsafe extern "C" fn(*mut sqlite3, *mut *mut i8, *const sqlite3_api_routines) -> i32,
-        >(sqlite3_vec_init as *const ())));
-    });
-
+pub fn open_connection<P: AsRef<Path>>(db_path: P) -> Result<Connection, rusqlite::Error> {
     let db = Connection::open(db_path)?;
     db.busy_timeout(Duration::from_secs(5))?;
     db.pragma_update(None, "journal_mode", "WAL")?;
@@ -166,9 +151,9 @@ pub fn setup_sqlite(conn: &Connection, doc: &Document) -> Result<()> {
             tokenize='unicode61 remove_diacritics 1'
         );
 
-        create virtual table if not exists vec_{doc_name} using vec0(
+        create table if not exists vec_{doc_name}(
             row_id integer primary key,
-            vec_input_embedding float[{DIMENSION}] distance_metric=cosine
+            vec_input_embedding blob not null
         );"
     );
 
@@ -520,7 +505,12 @@ pub fn update_vec_data(
                                 embedding.len()
                             );
                         }
-                        insertions += stmt.execute(rusqlite::params![id, embedding.as_bytes()])?;
+                        let bytes = crate::vector::encode_f32_le(&embedding);
+                        insertions += stmt
+                            .execute(rusqlite::params![id, bytes])
+                            .wrap_err_with(|| {
+                                format!("Failed to insert embedding for row {id} in vec_{doc_name}")
+                            })?;
                     }
                 }
                 tx.commit()?;

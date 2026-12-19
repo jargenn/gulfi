@@ -12,8 +12,6 @@ pub struct Settings {
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct DatabaseSettings {
-    #[serde(deserialize_with = "deserialize_number_from_string")]
-    pub pool_size: usize,
     pub path: PathBuf,
 }
 

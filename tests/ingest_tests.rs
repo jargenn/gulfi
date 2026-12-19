@@ -4,11 +4,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gulfi::ingest::{
     DIMENSION, Filetype, IngestOptions, IngestSource, IngestStrategy, MEMORY_DB_PATH, NamedBytes,
-    delete_document, document_exists, get_document, ingest, list_documents, spawn_vec_connection,
+    delete_document, document_exists, get_document, ingest, list_documents, open_connection,
     update_fts_data, update_vec_data,
 };
 use gulfi::embeddings::OpenAIClient;
-use zerocopy::IntoBytes;
+use gulfi::vector::encode_f32_le;
 
 fn unique_temp_dir(prefix: &str) -> PathBuf {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("system clock").as_nanos();
@@ -24,7 +24,7 @@ fn table_exists(conn: &rusqlite::Connection, name: &str) -> bool {
 
 #[test]
 fn test_ingest_from_bytes_csv_and_json() {
-    let mut conn = spawn_vec_connection(MEMORY_DB_PATH).expect("open memory db");
+    let mut conn = open_connection(MEMORY_DB_PATH).expect("open memory db");
 
     // 1. CSV in-memory payload (simulating HTTP upload)
     let csv_bytes = b"email,city,bio,skills\nalice@example.com,Cordoba,Rust developer,SQLite and systems\nbob@example.com,Buenos Aires,Data engineer,Python and ML\n".to_vec();
@@ -123,7 +123,7 @@ fn test_ingest_from_file_and_directory_mixed_column_orders() {
     .unwrap();
     fs::write(&ignored_path, "ignored file").unwrap();
 
-    let mut conn = spawn_vec_connection(MEMORY_DB_PATH).expect("open memory db");
+    let mut conn = open_connection(MEMORY_DB_PATH).expect("open memory db");
 
     // Single file ingest
     let single_opts = IngestOptions {
@@ -179,7 +179,7 @@ fn test_ingest_from_file_and_directory_mixed_column_orders() {
 
 #[test]
 fn test_infer_rejects_unknown_embed_cols_and_reserved_names() {
-    let mut conn = spawn_vec_connection(MEMORY_DB_PATH).expect("open memory db");
+    let mut conn = open_connection(MEMORY_DB_PATH).expect("open memory db");
 
     // Unknown embed column
     let err = ingest(
@@ -222,7 +222,7 @@ fn test_infer_rejects_unknown_embed_cols_and_reserved_names() {
 
 #[test]
 fn test_catalog_crud_and_delete_drops_tables() {
-    let mut conn = spawn_vec_connection(MEMORY_DB_PATH).expect("open memory db");
+    let mut conn = open_connection(MEMORY_DB_PATH).expect("open memory db");
 
     let opts = IngestOptions {
         name: Some("docs_a".into()),
@@ -258,7 +258,7 @@ fn test_catalog_crud_and_delete_drops_tables() {
 
 #[test]
 fn test_fts_rebuild_and_vec_idempotency() {
-    let mut conn = spawn_vec_connection(MEMORY_DB_PATH).expect("open memory db");
+    let mut conn = open_connection(MEMORY_DB_PATH).expect("open memory db");
 
     let opts = IngestOptions {
         name: Some("notes".into()),
@@ -291,7 +291,7 @@ fn test_fts_rebuild_and_vec_idempotency() {
     let dummy_vec = vec![0.1_f32; DIMENSION];
     conn.execute(
         "INSERT INTO vec_notes(row_id, vec_input_embedding) VALUES (?1, ?2)",
-        rusqlite::params![1i64, dummy_vec.as_bytes()],
+        rusqlite::params![1i64, encode_f32_le(&dummy_vec)],
     )
     .expect("insert dummy embedding");
 

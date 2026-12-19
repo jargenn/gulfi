@@ -8,8 +8,9 @@ use crate::ingest::{Document, list_documents};
 use crate::server::{into_http::HttpError, startup::ServerState};
 
 pub async fn documents(State(app): State<ServerState>) -> Result<Json<Vec<Document>>, HttpError> {
-    let conn = app.pool.acquire().await?;
-    let docs = list_documents(&conn).map_err(HttpError::from_report)?;
+    let docs = app
+        .with_db(|conn| list_documents(conn).map_err(HttpError::from_report))
+        .await?;
     Ok(Json(docs))
 }
 
@@ -17,9 +18,13 @@ pub async fn delete_document(
     Path(doc): Path<String>,
     State(app): State<ServerState>,
 ) -> Result<StatusCode, HttpError> {
-    let conn = app.pool.acquire().await?;
-    let deleted = crate::ingest::delete_document(&conn, &doc)
-        .map_err(|e| HttpError::invalid_input(e.to_string()))?;
+    let doc_name = doc.clone();
+    let deleted = app
+        .with_db(move |conn| {
+            crate::ingest::delete_document(conn, &doc_name)
+                .map_err(|e| HttpError::invalid_input(e.to_string()))
+        })
+        .await?;
 
     if deleted {
         Ok(StatusCode::NO_CONTENT)

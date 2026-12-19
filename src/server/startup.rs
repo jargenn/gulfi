@@ -9,16 +9,17 @@ use axum::{
 };
 use color_eyre::owo_colors::OwoColorize;
 use eyre::Result;
-use crate::ingest::{ensure_catalog_table, pool::AsyncConnectionPool, spawn_vec_connection};
+use crate::ingest::{ensure_catalog_table, open_connection};
 use crate::embeddings::OpenAIClient;
 use http::{Method, StatusCode};
 use moka::future::Cache;
 use reqwest::Client;
+use rusqlite::Connection;
 use secrecy::ExposeSecret;
 use std::io;
 use std::{
     net::IpAddr,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tower::buffer::BufferLayer;
@@ -35,6 +36,7 @@ use tracing::{Instrument, Level, Span, error, info, info_span, instrument};
 
 use crate::server::configuration::Settings;
 use crate::server::formatter::ColoredOnResponse;
+use crate::server::into_http::HttpError;
 use crate::server::routes::{
     add_favoritos, auth, delete_document, delete_favoritos, delete_historial, documents, favoritos,
     health_check, historial_detailed, historial_summary, ingest_document, search, serve_assets,
@@ -44,7 +46,7 @@ use crate::types::SearchStrategy;
 #[derive(Debug, Clone)]
 pub struct ServerState {
     pub embeddings_provider: OpenAIClient,
-    pub pool: AsyncConnectionPool,
+    pub db: Arc<Mutex<Connection>>,
     pub embeddings_cache: Cache<String, Arc<Vec<f32>>>,
 }
 
@@ -75,6 +77,23 @@ pub enum CacheError {
 }
 
 impl ServerState {
+    /// Runs a blocking SQLite operation on the shared connection inside `tokio::task::spawn_blocking`.
+    pub async fn with_db<F, T>(&self, f: F) -> Result<T, HttpError>
+    where
+        F: FnOnce(&mut Connection) -> Result<T, HttpError> + Send + 'static,
+        T: Send + 'static,
+    {
+        let db = Arc::clone(&self.db);
+        tokio::task::spawn_blocking(move || {
+            let mut conn = db.lock().map_err(|_| HttpError::Internal {
+                err: "Database mutex poisoned".to_owned(),
+            })?;
+            f(&mut conn)
+        })
+        .await
+        .map_err(|e| HttpError::Internal { err: format!("Database task failed: {e}") })?
+    }
+
     #[instrument(name = "gen_embeddings", skip(self, client, span))]
     pub async fn get_embeddings(
         &self,
@@ -129,14 +148,10 @@ impl Application {
     /// It panics if it's not able to get a port for the given address.
     ///
     pub async fn build(configuration: &Settings) -> Result<Self> {
-        let pool_size = configuration.db_settings.pool_size;
         let db_path = configuration.db_settings.path.clone();
-        let pool = AsyncConnectionPool::new(pool_size, || spawn_vec_connection(&db_path))?;
-
-        {
-            let conn = pool.acquire().await?;
-            ensure_catalog_table(&conn)?;
-        }
+        let conn = open_connection(&db_path)?;
+        ensure_catalog_table(&conn)?;
+        let db = Arc::new(Mutex::new(conn));
 
         // TODO: A more generic Client for embeddings
         let embeddings_provider = OpenAIClient::new(
@@ -167,7 +182,7 @@ impl Application {
 
         let state = ServerState {
             embeddings_provider,
-            pool,
+            db,
             embeddings_cache: Cache::builder()
                 // TTL
                 .time_to_live(Duration::from_secs(5 * 60))

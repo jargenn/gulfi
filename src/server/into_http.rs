@@ -88,7 +88,6 @@ impl_from!(serde_urlencoded::de::Error);
 impl_from!(serde_json::Error);
 impl_from!(rusqlite::Error);
 impl_from!(CacheError);
-impl_from!(crate::ingest::pool::PoolError);
 
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {

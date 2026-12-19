@@ -13,23 +13,14 @@ pub struct ServerOverrides {
     interface: Option<IpAddr>,
     port: Option<u16>,
     db_path: Option<PathBuf>,
-    pool_size: Option<usize>,
 }
 
 impl ServerOverrides {
-    pub fn new(
-        interface: Option<IpAddr>,
-        port: Option<u16>,
-        db_path: Option<PathBuf>,
-        pool_size: Option<usize>,
-    ) -> Self {
-        Self { interface, port, db_path, pool_size }
+    pub fn new(interface: Option<IpAddr>, port: Option<u16>, db_path: Option<PathBuf>) -> Self {
+        Self { interface, port, db_path }
     }
 
     pub fn apply_to_config(self, config: &mut Settings) {
-        if let Some(pool_size) = self.pool_size {
-            config.db_settings.pool_size = pool_size;
-        }
         if let Some(db_path) = self.db_path {
             config.db_settings.path = db_path;
         }

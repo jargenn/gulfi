@@ -49,10 +49,6 @@ pub enum Command {
         #[clap(short = 'P', long)]
         port: Option<u16>,
 
-        /// Number of sqlite connections in the pool.
-        #[clap(long)]
-        pool_size: Option<usize>,
-
         /// Opens the web interface in the default browser.
         #[arg(long, default_value = "false")]
         open: bool,

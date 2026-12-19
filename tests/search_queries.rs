@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::{
@@ -7,20 +7,19 @@ use axum::{
 };
 use gulfi::ingest::{
     DIMENSION, Filetype, IngestOptions, IngestSource, IngestStrategy, MEMORY_DB_PATH, NamedBytes,
-    ensure_catalog_table, ingest, pool::AsyncConnectionPool, spawn_vec_connection,
+    ensure_catalog_table, ingest, open_connection,
 };
 use gulfi::embeddings::OpenAIClient;
 use gulfi::query::{Filter, FilterOp, Query};
 use gulfi::server::{
-    search::{StreamSearch, build_fts_match_expr, build_query},
+    search::{StreamSearch, build_fts_match_expr, execute_search},
     startup::{ServerState, build_router},
 };
 use gulfi::types::SearchStrategy;
+use gulfi::vector::encode_f32_le;
 use http_body_util::BodyExt;
 use moka::future::Cache;
-use rusqlite::ToSql;
 use tower::ServiceExt;
-use zerocopy::IntoBytes;
 
 #[test]
 fn test_fts_match_expr_escaping_and_phrases() {
@@ -34,7 +33,7 @@ fn test_fts_match_expr_escaping_and_phrases() {
 
 #[test]
 fn test_fts_query_numeric_ranges_and_operators() {
-    let mut conn = spawn_vec_connection(MEMORY_DB_PATH).expect("memory db");
+    let mut conn = open_connection(MEMORY_DB_PATH).expect("memory db");
     let csv = b"email,city,age,status,bio\n\
 a@x.com,Cordoba,8,active,Rust developer with SQLite\n\
 b@x.com,Cordoba,25,active,Rust systems and SQLite engine\n\
@@ -83,26 +82,20 @@ d@x.com,Mendoza,100,active,Rust and SQLite architect\n"
         limit: 50,
     };
 
-    let (sql, params) = build_query(&search, None).expect("build_query");
-    let named_refs: Vec<(&str, &dyn ToSql)> =
-        params.iter().map(|(k, v)| (k.as_str(), v as &dyn ToSql)).collect();
-
-    let mut stmt = conn.prepare(&sql).expect("prepare");
-    let emails: Vec<String> = stmt
-        .query_map(named_refs.as_slice(), |row| row.get::<_, String>(1))
-        .expect("query")
-        .collect::<Result<_, _>>()
-        .expect("rows");
+    let result = execute_search(&conn, &search, None).expect("execute_search");
+    let email_idx = result.columns.iter().position(|c| c == "email").expect("email column");
+    let emails: Vec<&str> = result.rows.iter().map(|row| row[email_idx].as_str()).collect();
 
     assert_eq!(emails, vec!["b@x.com"]);
 }
 
 #[test]
 fn test_rrf_prefilter_and_scores() {
-    let mut conn = spawn_vec_connection(MEMORY_DB_PATH).expect("memory db");
+    let mut conn = open_connection(MEMORY_DB_PATH).expect("memory db");
     let csv = b"email,city,bio\n\
 close_other@x.com,Mendoza,unrelated text\n\
-match_target@x.com,Cordoba,Rust SQLite search\n"
+match_target@x.com,Cordoba,Rust SQLite search\n\
+another@x.com,Salta,completely different topic\n"
         .to_vec();
 
     let report = ingest(
@@ -134,7 +127,7 @@ match_target@x.com,Cordoba,Rust SQLite search\n"
 
     conn.execute(
         "INSERT INTO vec_people(row_id, vec_input_embedding) VALUES (1, ?1), (2, ?2)",
-        rusqlite::params![v1.as_bytes(), v2.as_bytes()],
+        rusqlite::params![encode_f32_le(&v1), encode_f32_le(&v2)],
     )
     .expect("insert vectors");
 
@@ -154,63 +147,61 @@ match_target@x.com,Cordoba,Rust SQLite search\n"
         limit: 10,
     };
 
-    let (sql, params) = build_query(&search, Some(Arc::new(v1))).expect("build_rrf_query");
-    let named_refs: Vec<(&str, &dyn ToSql)> =
-        params.iter().map(|(k, v)| (k.as_str(), v as &dyn ToSql)).collect();
+    let result = execute_search(&conn, &search, Some(Arc::new(v1))).expect("execute_rrf_search");
+    assert_eq!(
+        result.columns,
+        vec![
+            "email",
+            "city",
+            "input",
+            "vec_rank",
+            "fts_rank",
+            "combined_rank",
+            "vec_distance",
+            "fts_score"
+        ]
+    );
+    assert_eq!(result.rows.len(), 1);
 
-    let mut stmt = conn.prepare(&sql).expect("prepare");
-    let results: Vec<(String, f64, f64, f64)> = stmt
-        .query_map(named_refs.as_slice(), |row| {
-            Ok((
-                row.get::<_, String>("email")?,
-                row.get::<_, f64>("combined_rank")?,
-                row.get::<_, f64>("vec_distance")?,
-                row.get::<_, f64>("fts_score")?,
-            ))
-        })
-        .expect("query")
-        .collect::<Result<_, _>>()
-        .expect("rows");
-
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].0, "match_target@x.com");
-    assert!(results[0].1 > 0.0, "combined_rank must be positive");
-    assert!(results[0].2 >= 0.0, "vec_distance must be non-negative");
-    assert!(results[0].3 > 0.0, "fts_score must be positive");
+    let row = &result.rows[0];
+    assert_eq!(row[0], "match_target@x.com");
+    let combined_rank: f64 = row[5].parse().expect("combined_rank float");
+    let vec_distance: f64 = row[6].parse().expect("vec_distance float");
+    let fts_score: f64 = row[7].parse().expect("fts_score float");
+    assert!(combined_rank > 0.0, "combined_rank must be positive");
+    assert!((vec_distance - 1.0).abs() < 1e-3, "orthogonal vectors must have cosine distance 1.0");
+    assert!(fts_score > 0.0, "fts_score must be positive");
 }
 
 #[tokio::test]
 async fn test_http_search_sse_with_structured_filters_and_matching_metadata() {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
     let db_path = std::env::temp_dir().join(format!("gulfi_search_sse_{nanos}.db"));
-    let pool = AsyncConnectionPool::new(2, || spawn_vec_connection(&db_path)).expect("pool");
-    {
-        let mut conn = pool.try_acquire().expect("conn");
-        ensure_catalog_table(&conn).expect("catalog");
-        ingest(
-            &mut conn,
-            IngestSource::Bytes(NamedBytes {
-                name: "devs.csv".into(),
-                filetype: Filetype::Csv,
-                data: b"email,age,bio\na@x.com,30,Rust and SQLite developer\nb@x.com,18,Rust student\n"
-                    .to_vec(),
-            }),
-            &IngestOptions {
-                name: Some("devs".into()),
-                embed_cols: vec!["bio".into()],
-                unique_cols: vec!["email".into()],
-                strategy: IngestStrategy::Fts,
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("ingest");
-    }
+    let mut conn = open_connection(&db_path).expect("conn");
+    ensure_catalog_table(&conn).expect("catalog");
+    ingest(
+        &mut conn,
+        IngestSource::Bytes(NamedBytes {
+            name: "devs.csv".into(),
+            filetype: Filetype::Csv,
+            data: b"email,age,bio\na@x.com,30,Rust and SQLite developer\nb@x.com,18,Rust student\n"
+                .to_vec(),
+        }),
+        &IngestOptions {
+            name: Some("devs".into()),
+            embed_cols: vec!["bio".into()],
+            unique_cols: vec!["email".into()],
+            strategy: IngestStrategy::Fts,
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("ingest");
 
     let state = ServerState {
         embeddings_provider: OpenAIClient::new("unused".into(), "http://127.0.0.1:1".into()),
-        pool,
+        db: Arc::new(Mutex::new(conn)),
         embeddings_cache: Cache::builder().time_to_live(Duration::from_secs(60)).build(),
     };
     let app = build_router(state).expect("router");
@@ -281,32 +272,29 @@ async fn test_http_search_sse_with_structured_filters_and_matching_metadata() {
 async fn test_invalid_filters_json_reports_field_path() {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
     let db_path = std::env::temp_dir().join(format!("gulfi_search_bad_filter_{nanos}.db"));
-    let pool = AsyncConnectionPool::new(2, || spawn_vec_connection(&db_path)).expect("pool");
-    {
-        let mut conn = pool.try_acquire().expect("conn");
-        ensure_catalog_table(&conn).expect("catalog");
-        ingest(
-            &mut conn,
-            IngestSource::Bytes(NamedBytes {
-                name: "devs.csv".into(),
-                filetype: Filetype::Csv,
-                data: b"email,bio\na@x.com,Rust\n".to_vec(),
-            }),
-            &IngestOptions {
-                name: Some("devs".into()),
-                embed_cols: vec!["bio".into()],
-                strategy: IngestStrategy::Fts,
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("ingest");
-    }
+    let mut conn = open_connection(&db_path).expect("conn");
+    ensure_catalog_table(&conn).expect("catalog");
+    ingest(
+        &mut conn,
+        IngestSource::Bytes(NamedBytes {
+            name: "devs.csv".into(),
+            filetype: Filetype::Csv,
+            data: b"email,bio\na@x.com,Rust\n".to_vec(),
+        }),
+        &IngestOptions {
+            name: Some("devs".into()),
+            embed_cols: vec!["bio".into()],
+            strategy: IngestStrategy::Fts,
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("ingest");
 
     let state = ServerState {
         embeddings_provider: OpenAIClient::new("unused".into(), "http://127.0.0.1:1".into()),
-        pool,
+        db: Arc::new(Mutex::new(conn)),
         embeddings_cache: Cache::builder().time_to_live(Duration::from_secs(60)).build(),
     };
     let app = build_router(state).expect("router");

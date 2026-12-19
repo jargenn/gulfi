@@ -269,7 +269,7 @@ fn startup_info_format() {
         cc: "gcc (GCC) 16.2.0",
         linker: "GNU ld (GNU Binutils) 2.46",
         sqlite_version: Some("3.49.1".into()),
-        sqlite_vec_version: Some("v0.1.6".into()),
+        vector_engine: "pure-rust cosine",
         db_path: Some("./gulfi.db".into()),
     };
 
@@ -280,7 +280,7 @@ gulfi v0.7.1 (debug, x86_64-unknown-linux-gnu, abc1234)
   rustc:  rustc 1.99.1
   cc:     gcc (GCC) 16.2.0
   linker: GNU ld (GNU Binutils) 2.46
-  sqlite: v3.49.1 (sqlite-vec v0.1.6)
+  sqlite: v3.49.1 (vector: pure-rust cosine)
   db:     ./gulfi.db
 "#]],
     );

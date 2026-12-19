@@ -32,67 +32,66 @@ pub async fn favoritos(
     Path(doc): Path<String>,
     State(app): State<ServerState>,
 ) -> Result<Json<serde_json::Value>, HttpError> {
-    let conn = {
-        let acquire_span = info_span!("conn.acquiring");
-        let _guard = acquire_span.enter();
-        app.pool.acquire().await?
-    };
+    let favoritos = app
+        .with_db(move |conn| {
+            let doc_exists =
+                crate::ingest::document_exists(conn, &doc).map_err(HttpError::from_report)?;
 
-    let doc_exists = crate::ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
+            if !doc_exists {
+                return Err(HttpError::MissingDocument {
+                    msg: format!("Document '{doc}' doesn't exists."),
+                });
+            }
 
-    if !doc_exists {
-        return Err(HttpError::MissingDocument {
-            msg: format!("Document '{doc}' doesn't exists."),
-        });
-    }
+            let query_span = info_span!("query.favorites");
+            let _guard = query_span.enter();
 
-    let favoritos = {
-        let query_span = info_span!("query.favorites");
-        let _guard = query_span.enter();
+            let mut statement = conn.prepare(
+                "select id, nombre, data, timestamp, busquedas, tipos from favoritos where doc = :doc order by timestamp desc",
+            )?;
+            let rows = statement
+                .query_map([doc], |row| {
+                    let id: u64 = row.get(0).unwrap_or_default();
+                    let nombre: String = row.get(1).unwrap_or_default();
+                    let data: String = row.get(2).unwrap_or_default();
+                    let timestamp_str: String = row.get(3).unwrap_or_default();
 
-        let mut statement = conn.prepare(
-            "select id, nombre, data, timestamp, busquedas, tipos from favoritos where doc = :doc order by timestamp desc",
-        )?;
-        statement
-            .query_map([doc], |row| {
-                let id: u64 = row.get(0).unwrap_or_default();
-                let nombre: String = row.get(1).unwrap_or_default();
-                let data: String = row.get(2).unwrap_or_default();
-                let timestamp_str: String = row.get(3).unwrap_or_default();
+                    let busquedas: String = row.get(4).unwrap_or_default();
+                    let tipos: String = row.get(5).unwrap_or_default();
 
-                let busquedas: String = row.get(4).unwrap_or_default();
-                let tipos: String = row.get(5).unwrap_or_default();
+                    let busquedas: Vec<String> = serde_json::from_str(&busquedas).map_err(|e| {
+                        tracing::error!(
+                            "Error al deserializar el string de busquedas a Vec<String>: {e}"
+                        );
 
-                let busquedas: Vec<String> = serde_json::from_str(&busquedas).map_err(|e| {
-                    tracing::error!(
-                        "Error al deserializar el string de busquedas a Vec<String>: {e}"
-                    );
+                        rusqlite::Error::ExecuteReturnedResults
+                    })?;
+                    let tipos: Vec<String> = serde_json::from_str(&tipos).map_err(|e| {
+                        tracing::error!("Error al deserializar el string de tipos a Vec<String>: {e}");
 
-                    rusqlite::Error::ExecuteReturnedResults
-                })?;
-                let tipos: Vec<String> = serde_json::from_str(&tipos).map_err(|e| {
-                    tracing::error!("Error al deserializar el string de tipos a Vec<String>: {e}");
+                        rusqlite::Error::ExecuteReturnedResults
+                    })?;
 
-                    rusqlite::Error::ExecuteReturnedResults
-                })?;
+                    let timestamp =
+                        NaiveDateTime::parse_from_str(&timestamp_str, "%Y-%m-%d %H:%M:%S")
+                            .unwrap_or_else(|_| NaiveDateTime::default());
 
-                let timestamp = NaiveDateTime::parse_from_str(&timestamp_str, "%Y-%m-%d %H:%M:%S")
-                    .unwrap_or_else(|_| NaiveDateTime::default());
+                    let busqueda_con_tipo: Vec<(String, String)> = zip(busquedas, tipos).collect();
 
-                let busqueda_con_tipo: Vec<(String, String)> = zip(busquedas, tipos).collect();
+                    let data = Resultados {
+                        id,
+                        nombre,
+                        data,
+                        busquedas: busqueda_con_tipo,
+                        fecha: timestamp.format("%b %d, %Y %H:%M").to_string(),
+                    };
 
-                let data = Resultados {
-                    id,
-                    nombre,
-                    data,
-                    busquedas: busqueda_con_tipo,
-                    fecha: timestamp.format("%b %d, %Y %H:%M").to_string(),
-                };
-
-                Ok(data)
-            })?
-            .collect::<Result<Vec<Resultados>, _>>()
-    }?;
+                    Ok(data)
+                })?
+                .collect::<Result<Vec<Resultados>, _>>()?;
+            Ok(rows)
+        })
+        .await?;
 
     Ok(Json(json! ({ "favoritos": favoritos})))
 }
@@ -116,20 +115,6 @@ pub async fn add_favoritos(
     State(app): State<ServerState>,
     Json(payload): Json<FavParams>,
 ) -> Result<(StatusCode, String), HttpError> {
-    let conn = {
-        let acquire_span = info_span!("conn.acquiring");
-        let _guard = acquire_span.enter();
-        app.pool.acquire().await?
-    };
-
-    let doc_exists = crate::ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
-
-    if !doc_exists {
-        return Err(HttpError::MissingDocument {
-            msg: format!("Document '{doc}' doesn't exists."),
-        });
-    }
-
     let nombre = payload.nombre.replace(|c: char| c.is_whitespace(), "_");
     let data = payload.data.join(", ");
     let busquedas = payload.busquedas;
@@ -142,15 +127,27 @@ pub async fn add_favoritos(
         .collect::<Result<Vec<String>, _>>()?;
 
     let queries = serde_json::to_string(&queries)?;
-
     let tipos =
         serde_json::to_string(&busquedas.into_iter().map(|x| x.strategy).collect::<Vec<String>>())?;
 
-    let mut statement = conn.prepare(
-        "insert into favoritos (nombre, data, doc, busquedas,tipos, timestamp) values (?,?,?,?,?,datetime('now', 'localtime'))",
-    )?;
+    app.with_db(move |conn| {
+        let doc_exists =
+            crate::ingest::document_exists(conn, &doc).map_err(HttpError::from_report)?;
 
-    statement.execute(params![nombre, data, doc, queries, tipos])?;
+        if !doc_exists {
+            return Err(HttpError::MissingDocument {
+                msg: format!("Document '{doc}' doesn't exists."),
+            });
+        }
+
+        let mut statement = conn.prepare(
+            "insert into favoritos (nombre, data, doc, busquedas,tipos, timestamp) values (?,?,?,?,?,datetime('now', 'localtime'))",
+        )?;
+
+        statement.execute(params![nombre, data, doc, queries, tipos])?;
+        Ok(())
+    })
+    .await?;
 
     Ok((StatusCode::OK, "Busqueda añadida a favoritos exitosamente!".to_string()))
 }
@@ -161,32 +158,26 @@ pub async fn delete_favoritos(
     State(app): State<ServerState>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Result<StatusCode, HttpError> {
-    let conn = {
-        let acquire_span = info_span!("conn.acquiring");
-        let _guard = acquire_span.enter();
-        app.pool.acquire().await?
+    let Some(nombre) = params.get("nombre").cloned() else {
+        return Err(HttpError::from_report(eyre!("No se encuentra el parametro 'nombre'.")));
     };
+    debug!(?nombre);
 
-    let doc_exists = crate::ingest::document_exists(&conn, &doc).map_err(HttpError::from_report)?;
+    app.with_db(move |conn| {
+        let doc_exists =
+            crate::ingest::document_exists(conn, &doc).map_err(HttpError::from_report)?;
 
-    if !doc_exists {
-        return Err(HttpError::MissingDocument {
-            msg: format!("Document '{doc}' doesn't exists."),
-        });
-    }
-
-    let mut statement = conn.prepare("delete from favoritos where nombre = ? and doc = ?")?;
-
-    let nombre = {
-        if let Some(nombre) = params.get("nombre") {
-            debug!(?nombre);
-            nombre
-        } else {
-            return Err(HttpError::from_report(eyre!("No se encuentra el parametro 'nombre'.")));
+        if !doc_exists {
+            return Err(HttpError::MissingDocument {
+                msg: format!("Document '{doc}' doesn't exists."),
+            });
         }
-    };
 
-    statement.execute(params![nombre, doc])?;
+        let mut statement = conn.prepare("delete from favoritos where nombre = ? and doc = ?")?;
+        statement.execute(params![nombre, doc])?;
+        Ok(())
+    })
+    .await?;
 
     Ok(StatusCode::OK)
 }

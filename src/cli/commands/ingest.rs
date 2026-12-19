@@ -8,7 +8,7 @@ use color_eyre::owo_colors::OwoColorize;
 use eyre::eyre;
 use crate::ingest::{
     IngestEvent, IngestOptions, IngestReport, IngestSource, IngestStrategy, MEMORY_DB_PATH,
-    ingest as run_ingest, spawn_vec_connection,
+    ingest as run_ingest, open_connection,
 };
 use crate::embeddings::OpenAIClient;
 use crate::server::configuration::get_configuration;
@@ -35,7 +35,7 @@ pub fn handle<P: AsRef<Path>>(
         )));
     }
 
-    let mut conn = spawn_vec_connection(db_path)?;
+    let mut conn = open_connection(db_path)?;
 
     let client = if matches!(options.strategy, IngestStrategy::Vector | IngestStrategy::All) {
         let configuration = get_configuration()?;

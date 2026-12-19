@@ -1,7 +1,7 @@
 use std::io::IsTerminal;
 use std::path::Path;
 
-use crate::ingest::{Document, list_documents, spawn_vec_connection};
+use crate::ingest::{Document, list_documents, open_connection};
 
 use crate::cli::{CliError, MessageFormat};
 
@@ -42,7 +42,7 @@ pub fn format_documents_json(documents: &[Document]) -> Result<String, serde_jso
 }
 
 pub fn handle<P: AsRef<Path>>(db_path: P, message_format: MessageFormat) -> Result<(), CliError> {
-    let conn = spawn_vec_connection(db_path)?;
+    let conn = open_connection(db_path)?;
     let documents = list_documents(&conn)?;
 
     let emit_json =

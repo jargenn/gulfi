@@ -125,18 +125,15 @@ pub async fn ingest_document(
         IngestSource::Batch(files)
     };
 
-    let mut conn = app.pool.acquire().await?;
     let client = matches!(options.strategy, IngestStrategy::Vector | IngestStrategy::All)
         .then(|| app.embeddings_provider.clone());
 
-    let report = tokio::task::spawn_blocking(move || {
-        crate::ingest::ingest(&mut conn, source, &options, client.as_ref(), None)
-    })
-    .await
-    .map_err(|e| HttpError::Internal {
-        err: format!("Ingest task panicked: {e}"),
-    })?
-    .map_err(|e| HttpError::invalid_input(e.to_string()))?;
+    let report = app
+        .with_db(move |conn| {
+            crate::ingest::ingest(conn, source, &options, client.as_ref(), None)
+                .map_err(|e| HttpError::invalid_input(e.to_string()))
+        })
+        .await?;
 
     Ok((StatusCode::CREATED, Json(report)))
 }
