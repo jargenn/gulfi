@@ -33,9 +33,31 @@ check:
 test:
     cargo nextest r --locked --all-features --all-targets --profile ci
 
-# Builds the UI
+# Builds the UI into gulfi_server/static
 bundle:
-    cargo run --quiet --bin xtask -- bundle 
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out_dir="gulfi_server/static"
+    if [[ "${CI:-}" =~ ^(true|1|yes)$ || "${GITHUB_ACTIONS:-}" =~ ^(true|1|yes)$ ]]; then
+        echo "Skipping frontend build in CI"
+        mkdir -p "$out_dir"
+        printf '<!DOCTYPE html><html><body><h1>Placeholder for CI</h1></body></html>' > "$out_dir/placeholder.html"
+        echo "Placeholder created for CI at: $out_dir/placeholder.html"
+        exit 0
+    fi
+
+    if ! command -v pnpm >/dev/null 2>&1; then
+        echo "Error: pnpm is not installed or not in PATH" >&2
+        exit 1
+    fi
+
+    echo "pnpm $(pnpm --version) — building frontend into $out_dir..."
+    if [[ "${VERBOSE:-}" =~ ^(true|1|yes)$ ]]; then
+        (cd frontend && pnpm build --outDir "../$out_dir")
+    else
+        (cd frontend && pnpm build --outDir "../$out_dir" >/dev/null)
+    fi
+    echo "Frontend build complete: $out_dir"
 
 # Runs cargo-deny
 deny:

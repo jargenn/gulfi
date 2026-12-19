@@ -1,6 +1,5 @@
 [workspace]
 members = [
- "xtask",
  "gulfi",
  "gulfi_cli",
  "gulfi_ingest",

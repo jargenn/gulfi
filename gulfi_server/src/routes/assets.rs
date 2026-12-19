@@ -8,7 +8,7 @@ use include_dir::{Dir, include_dir};
 use mime_guess::from_path;
 use tracing::{debug, info, instrument};
 
-/// The folder with all the static assets gets generated at compile time by a xtask.
+/// The folder with all the static assets gets generated at build time by `just bundle`.
 pub static ASSETS: Dir = include_dir!("$CARGO_MANIFEST_DIR/static");
 
 #[instrument(level = "debug")]
