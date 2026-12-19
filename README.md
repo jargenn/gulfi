@@ -11,7 +11,7 @@ Gulfi is built for **single-user, local hybrid search over arbitrary CSV and JSO
 - **Dynamic ingestion**: Point `gulfi ingest` (or `POST /api/ingest`) at any `.csv`/`.json` file or directory, choose which columns to embed, and Gulfi infers the schema, stores it in an in-DB catalog, and builds `FTS5` and vector `BLOB` tables automatically.
 - **Exact & hybrid search**: Combine full-text search (`FTS5`) and pure-Rust cosine vector similarity via Reciprocal Rank Fusion (`RRF`), with flexible dynamic filtering (`:`, `=`, `!=`, `>`, `>=`, `<`, `<=`) over any ingested column.
 - **CLI, HTTP API, and REPL**: Query data over streaming SSE (`GET /api/search`), manage datasets from the CLI or HTTP endpoints, and (upcoming) explore datasets interactively from a terminal REPL with formatted tables and rich DSL diagnostics.
-- **Simple local architecture**: One Rust binary, one SQLite database file, single-threaded server runtime, and OSC 7501 terminal status reporting for long-running operations.
+- **Simple local architecture**: One Rust binary (including a fully static Linux `musl` release build via Nix), one SQLite database file, single-threaded server runtime, and OSC 7501 terminal status reporting for long-running operations.
 
 ## Quick Start
 
@@ -34,6 +34,9 @@ cargo build --release
 
 # Reproducible build via Nix
 nix build
+
+# Static Linux (musl) binary via Nix
+nix build .#static
 ```
 
 ## License

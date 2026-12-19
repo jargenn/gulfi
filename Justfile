@@ -54,5 +54,10 @@ audit:
 nix-build:
     nix build .#default -L
 
+# Test the static musl Nix package build and verify linking
+nix-build-static:
+    nix build .#static -L
+    file ./result/bin/gulfi
+
 ci: check test udeps audit deny bundle
 
