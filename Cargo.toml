@@ -1,6 +1,6 @@
 [package]
 name = "gulfi"
-version = "0.10.2"
+version = "1.0.0"
 edition = "2024"
 authors = ["Lautaro <acostaquintanalautaro@gmail.com>"]
 license = "GPL-3.0"
