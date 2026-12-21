@@ -45,11 +45,19 @@ use crate::server::routes::{
 };
 use crate::types::SearchStrategy;
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EmbeddingCacheKey {
+    pub endpoint_url: String,
+    pub model: String,
+    pub dimensions: Option<usize>,
+    pub query: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct ServerState {
     pub embeddings_provider: Arc<RwLock<EmbeddingClient>>,
     pub db: Arc<Mutex<Connection>>,
-    pub embeddings_cache: Cache<String, Arc<Vec<f32>>>,
+    pub embeddings_cache: Cache<EmbeddingCacheKey, Arc<Vec<f32>>>,
     pub settings: Arc<RwLock<Settings>>,
     pub config: Arc<RwLock<RuntimeConfig>>,
     pub config_path: PathBuf,
@@ -114,27 +122,36 @@ impl ServerState {
     ) -> Result<CacheResult<Arc<Vec<f32>>>, CacheError> {
         match strategy {
             SearchStrategy::ReciprocalRankFusion => {
-                if let Some(cached_embedding) = self.embeddings_cache.get(query).await {
-                    span.record("source", "hit");
-                    return Ok(CacheResult::Hit(cached_embedding));
-                }
-
-                let embedding_span = info_span!("embedding.request");
-                let _guard = embedding_span.enter();
-
                 let provider = self.embedding_client();
-                let embedding = Arc::new(
-                    provider
-                        // TODO: Add support for retries
-                        .embed_single(query, client)
-                        .await
-                        .map_err(|e| CacheError::EmbeddingError(e.to_string()))?,
-                );
+                let key = EmbeddingCacheKey {
+                    endpoint_url: provider.endpoint_url.clone(),
+                    model: provider.model.clone(),
+                    dimensions: provider.dimensions,
+                    query: query.to_owned(),
+                };
 
-                self.embeddings_cache.insert(query.to_string(), embedding.clone()).await;
+                let entry = self
+                    .embeddings_cache
+                    .entry(key)
+                    .or_try_insert_with(async {
+                        provider
+                            // TODO: Add support for retries
+                            .embed_single(query, client)
+                            .instrument(info_span!("embedding.request"))
+                            .await
+                            .map(Arc::new)
+                            .map_err(|e| e.to_string())
+                    })
+                    .await
+                    .map_err(|err| CacheError::EmbeddingError(err.to_string()))?;
 
-                span.record("source", "miss");
-                Ok(CacheResult::Miss(embedding))
+                if entry.is_fresh() {
+                    span.record("source", "miss");
+                    Ok(CacheResult::Miss(entry.into_value()))
+                } else {
+                    span.record("source", "hit");
+                    Ok(CacheResult::Hit(entry.into_value()))
+                }
             }
             SearchStrategy::Fts => {
                 span.record("source", "dynamic");
@@ -192,10 +209,11 @@ impl Application {
             embeddings_provider: Arc::new(RwLock::new(embeddings_provider)),
             db,
             embeddings_cache: Cache::builder()
+                .max_capacity(1_000)
                 // TTL
-                .time_to_live(Duration::from_mins(5))
+                .time_to_live(Duration::from_mins(60))
                 // TTI
-                .time_to_idle(Duration::from_secs(60))
+                .time_to_idle(Duration::from_mins(15))
                 .build(),
             settings: Arc::new(RwLock::new(configuration.clone())),
             config: Arc::new(RwLock::new(runtime_cfg)),
