@@ -15,7 +15,7 @@ use tracing::{info_span, instrument};
 
 use crate::server::{into_http::HttpError, startup::ServerState};
 
-const DEFAULT_FTS_LIMIT: i64 = 100;
+const DEFAULT_SEARCH_LIMIT: i64 = 1000;
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct SearchParams {
@@ -121,11 +121,6 @@ async fn prepare_search(
 
     validate_and_canonicalize_constraints(&document, &mut query)?;
 
-    let default_limit = match params.strategy {
-        SearchStrategy::Fts => DEFAULT_FTS_LIMIT,
-        SearchStrategy::ReciprocalRankFusion => params.k_neighbors.max(1) as i64,
-    };
-
     Ok(StreamSearch {
         document,
         raw_query: params.search_str.trim().to_owned(),
@@ -134,7 +129,7 @@ async fn prepare_search(
         k_neighbors: params.k_neighbors,
         weight_fts: params.peso_fts,
         weight_vec: params.peso_semantic,
-        limit: params.limit.filter(|&l| l > 0).map(|l| l as i64).unwrap_or(default_limit),
+        limit: params.limit.filter(|&l| l > 0).map(|l| l as i64).unwrap_or(DEFAULT_SEARCH_LIMIT),
     })
 }
 

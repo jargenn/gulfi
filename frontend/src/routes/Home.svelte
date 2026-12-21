@@ -196,7 +196,7 @@ function handleSubmit(event: SubmitEvent) {
                         id="limit"
                         name="limit"
                         min="1"
-                        placeholder="Por defecto"
+                        placeholder="1000"
                         value={$model.limit ?? ""}
                         oninput={(e) => {
                             const raw = (e.currentTarget as HTMLInputElement).value.trim();
