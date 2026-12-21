@@ -266,7 +266,7 @@ pub fn build_fts_query(search: &StreamSearch) -> (String, Vec<(String, SqlParam)
     }
 
     let select_clause = format!(
-        "select -fts_{doc_name}.rank as score, {fields}highlight(fts_{doc_name}, 0, '<b style=\"color: green;\">', '</b>') as input, 'fts' as match_type \
+        "select -fts_{doc_name}.rank as score, {fields}{doc_name}._gulfi_vec_input as input, 'fts' as match_type \
          from fts_{doc_name} \
          join {doc_name} on {doc_name}._gulfi_id = fts_{doc_name}.rowid"
     );

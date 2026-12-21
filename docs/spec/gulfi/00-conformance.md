@@ -27,4 +27,4 @@ blocks and sections marked *(Non-Normative)* are explanatory.
 
 - Gulfi targets single-user local execution backed by a single SQLite database
   file with `FTS5` and pure-Rust vector search.
-- HTML snippets rendered in search results are sanitized before display.
+- Incoming query strings are sanitized with `ammonia` before parsing.
