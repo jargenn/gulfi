@@ -42,6 +42,7 @@ export interface ApiErrorPayload {
 	token?: string;
 }
 
+// ui[impl errors.es.csv-utf8-location]
 export function translateRawDetail(raw: string): string {
 	const text = raw.replace(/^HttpError:\s*/i, "").trim();
 	if (!text) return "";
@@ -134,6 +135,7 @@ export function formatErrorCode(
 		case "missing_document":
 			return raw ? translateRawDetail(raw) : "El dataset seleccionado no existe.";
 
+		// ui[impl errors.es.invalid-fields]
 		case "invalid_fields": {
 			const invalid = (params.invalid_fields ??
 				payload.invalid_fields ??

@@ -93,6 +93,7 @@ export type SearchCmd =
 			strategy: SearchStrategy;
 	  };
 
+// ui[impl search.cells.strip-and-truncate]
 export function stripHtml(cell: string): string {
 	return cell
 		.replace(/<[^>]*>/g, "")
@@ -118,6 +119,7 @@ export function totalPages(model: SearchModel): number {
 	return Math.max(1, Math.ceil(model.rows.length / PAGE_SIZE));
 }
 
+// ui[impl search.results.paginate-and-select]
 export function pageRows(model: SearchModel): string[][] {
 	const start = model.page * PAGE_SIZE;
 	return model.rows.slice(start, start + PAGE_SIZE);
@@ -138,6 +140,7 @@ export interface ExportSelection {
 	weightLabel: string;
 }
 
+// ui[impl search.columns.reorder-and-export]
 export function reorderColumnOrder(
 	order: number[],
 	fromColIndex: number,
@@ -227,6 +230,7 @@ export function buildSearchParams(model: SearchModel): URLSearchParams {
 	return params;
 }
 
+// ui[impl search.filters.append-chips]
 export function appendFilterChip(currentQuery: string, field: string): string {
 	const trimmed = currentQuery.trim();
 	const token = `${field}:`;
@@ -235,6 +239,8 @@ export function appendFilterChip(currentQuery: string, field: string): string {
 	return `${trimmed}, ${token}`;
 }
 
+// ui[impl search.url.hydrate-params]
+// ui[impl search.strategy.fts-fallback]
 export function initSearch(
 	doc: string | null,
 	urlSearch = "",
@@ -328,6 +334,7 @@ export function updateSearch(
 		case "SET_K":
 			return noCmd({ ...model, k: msg.k });
 
+		// ui[impl search.params.result-limit]
 		case "SET_LIMIT": {
 			const limit =
 				msg.limit !== null && Number.isFinite(msg.limit) && msg.limit > 0
@@ -464,6 +471,7 @@ export function updateSearch(
 			});
 		}
 
+		// ui[impl search.columns.debug-hidden-default]
 		case "TOGGLE_COLUMN_VISIBILITY": {
 			if (msg.columnIndex < 0 || msg.columnIndex >= model.columns.length) {
 				return noCmd(model);
@@ -587,6 +595,7 @@ export function updateSearch(
 			);
 		}
 
+		// ui[impl search.favorites.inline-prompt]
 		case "SAVE_FAVORITE_REQUESTED": {
 			const exported = buildExportSelection(model);
 			if (exported.flatValues.length === 0 || !model.doc) {

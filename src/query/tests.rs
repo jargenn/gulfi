@@ -8,6 +8,7 @@ fn check(query: &str, expect: Expect) {
 }
 
 #[test]
+// gulfi[verify query.dsl.reject-malformed]
 fn fails_gracefully_on_control_characters() {
     check(
         "query: Test,;\0",
@@ -225,6 +226,7 @@ fn fails_with_invalid_token() {
 }
 
 #[test]
+// gulfi[verify query.dsl.parse-operators]
 fn parses_new_operators_and_quoted_commas() {
     check(
         r#"query: "rust, sqlite", city = Cordoba, status != archived, age >= 25, score <= 99.5"#,
@@ -263,6 +265,7 @@ fn parses_new_operators_and_quoted_commas() {
 }
 
 #[test]
+// gulfi[verify query.dsl.structured-filters]
 fn parses_structured_filters() {
     let q = Query::from_raw(
         "rust, sqlite",

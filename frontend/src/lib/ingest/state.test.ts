@@ -89,6 +89,7 @@ const sampleReport: IngestReport = {
 };
 
 describe("ingest TEA update", () => {
+	// ui[verify ingest.preview.suggested-columns]
 	it("emits PREVIEW_FILES on selection and pre-checks suggested columns", () => {
 		let [model, cmds] = init();
 		expect(model.step).toBe("drop");
@@ -120,6 +121,7 @@ describe("ingest TEA update", () => {
 		expect(canSubmit(model)).toBe(true);
 	});
 
+	// ui[verify ingest.columns.toggle-consistency]
 	it("keeps includeCols consistent when toggling include/embed/unique", () => {
 		let [model] = init();
 		[model] = update(model, { type: "FILES_SELECTED", files: [sampleFile()] });
@@ -143,6 +145,7 @@ describe("ingest TEA update", () => {
 		expect(canSubmit(model)).toBe(true);
 	});
 
+	// ui[verify ingest.preview.heterogeneous-tabs]
 	it("opens first file tab when schemas differ across files", () => {
 		const mixedPreview: IngestPreview = {
 			...samplePreview,
@@ -175,6 +178,7 @@ describe("ingest TEA update", () => {
 		expect(visibleColumns(model)).toHaveLength(1);
 	});
 
+	// ui[verify ingest.stream.progress-and-select]
 	it("emits SUBMIT_INGEST, tracks live file/FTS/embedding events, and emits SELECT_DOCUMENT on done", () => {
 		let [model, cmds] = init();
 		const file = sampleFile();
@@ -241,6 +245,7 @@ describe("ingest TEA update", () => {
 		expect(cmds).toEqual([{ type: "SELECT_DOCUMENT", name: "articles" }]);
 	});
 
+	// ui[verify ingest.files.filter-supported]
 	it("filters supported files and counts skipped files", () => {
 		expect(isSupportedFilename("data.CSV")).toBe(true);
 		expect(isSupportedFilename("notes.ndjson")).toBe(true);

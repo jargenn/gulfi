@@ -37,6 +37,7 @@ export function initHistory(
 	);
 }
 
+// ui[impl history.items.fetch-and-delete]
 export function updateHistory(
 	model: HistoryModel,
 	msg: HistoryMsg,
@@ -86,6 +87,7 @@ export function updateHistory(
 	}
 }
 
+// ui[impl history.floating.select-and-url]
 export function buildHistorySearchUrl(item: History): string {
 	const params = new URLSearchParams();
 	const query = item.filters ? `${item.query}, ${item.filters}` : item.query;

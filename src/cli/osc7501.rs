@@ -123,6 +123,7 @@ impl<'a> ProgramStatus<'a> {
     }
 
     /// Formats the OSC 7501 escape sequence (`ESC ] 7501 ; ... ESC \`).
+    // gulfi[impl cli.osc7501.progress-sequences]
     pub fn format_sequence(&self) -> String {
         let mut out = String::from("\x1b]7501;state=");
         out.push_str(self.state.as_str());

@@ -7,6 +7,7 @@ type Msg = { type: "INC" } | { type: "LOADED"; value: number };
 type Cmd = { type: "FETCH_INITIAL" } | { type: "LOG"; text: string };
 
 describe("TEA runtime", () => {
+	// ui[verify tea.runtime.lifecycle]
 	it("runs init commands, updates model on dispatch, and cleans up on destroy", () => {
 		const cleanup = vi.fn();
 		const executed: Cmd[] = [];

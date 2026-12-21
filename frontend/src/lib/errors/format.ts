@@ -8,6 +8,7 @@ import {
 
 export { type ApiErrorPayload, type FallbackKey };
 
+// ui[impl errors.es.http-json-body]
 export function formatApiError(
 	payload: ApiErrorPayload | null | undefined,
 	fallback: FallbackKey = "unknown",
@@ -36,6 +37,7 @@ export async function readResponseError(
 	}
 }
 
+// ui[impl errors.es.network-type-error]
 export function formatThrownError(
 	err: unknown,
 	fallback: FallbackKey = "unknown",

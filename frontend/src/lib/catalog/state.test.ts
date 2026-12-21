@@ -24,6 +24,7 @@ const makeDoc = (
 });
 
 describe("catalog TEA update", () => {
+	// ui[verify catalog.selection.clear-when-empty]
 	it("clears stale active selection when catalog is empty", () => {
 		let [model, cmds] = initCatalog("deleted_doc");
 		expect(cmds).toEqual([{ type: "FETCH_DOCUMENTS" }]);
@@ -36,6 +37,7 @@ describe("catalog TEA update", () => {
 		expect(cmds).toEqual([{ type: "SYNC_SELECTED_DOCUMENT", name: null }]);
 	});
 
+	// ui[verify catalog.selection.fallback-first]
 	it("falls back to first available dataset when saved selection is missing", () => {
 		let [model, cmds] = initCatalog("stale");
 		const docs = [makeDoc("articles", 42, 42), makeDoc("notes", 42, 0)];
@@ -51,6 +53,7 @@ describe("catalog TEA update", () => {
 		]);
 	});
 
+	// ui[verify catalog.delete.select-next]
 	it("deletes active dataset and selects next remaining dataset", () => {
 		let [model, cmds] = initCatalog("articles");
 		[model] = updateCatalog(model, {
@@ -74,6 +77,7 @@ describe("catalog TEA update", () => {
 		expect(cmds).toEqual([{ type: "SYNC_SELECTED_DOCUMENT", name: "notes" }]);
 	});
 
+	// ui[verify catalog.format.labels-and-sizes]
 	it("formats Spanish index mode labels and byte sizes", () => {
 		expect(indexModeLabel(makeDoc("a", 10, 10))).toBe("FTS + Vectores");
 		expect(indexModeLabel(makeDoc("b", 10, 0))).toBe("Solo FTS");

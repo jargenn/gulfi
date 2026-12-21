@@ -30,6 +30,7 @@ const sampleConfig: RuntimeConfig = {
 };
 
 describe("config TEA update", () => {
+	// ui[verify config.runtime.load-and-refresh]
 	it("fetches runtime config on init and handles load/refresh/error", () => {
 		let [model, cmds] = initConfig();
 		expect(model.isLoading).toBe(true);

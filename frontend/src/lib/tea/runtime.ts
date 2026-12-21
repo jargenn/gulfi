@@ -29,6 +29,7 @@ export function withCmd<Model, Cmd>(
 	return [model, cmds] as const;
 }
 
+// ui[impl tea.runtime.lifecycle]
 export function createRuntime<Model, Msg, Cmd>(
 	program: TeaProgram<Model, Msg, Cmd>,
 ): TeaRuntime<Model, Msg> {

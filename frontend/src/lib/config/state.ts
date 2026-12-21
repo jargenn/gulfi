@@ -41,6 +41,7 @@ export type ConfigMsg =
 
 export type ConfigCmd = { type: "FETCH_CONFIG" };
 
+// ui[impl config.runtime.load-and-refresh]
 export function initConfig(): UpdateResult<ConfigModel, ConfigCmd> {
 	return withCmd(
 		{ config: null, isLoading: true, error: null },

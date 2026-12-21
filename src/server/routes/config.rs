@@ -46,6 +46,7 @@ pub struct RuntimeConfig {
 
 impl RuntimeConfig {
     #[must_use]
+    // gulfi[impl api.config.redact-secrets]
     pub fn from_settings(settings: &Settings, bound_port: u16) -> Self {
         Self {
             runtime: RuntimeInfoView {

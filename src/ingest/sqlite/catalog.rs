@@ -273,6 +273,7 @@ pub fn document_exists(conn: &Connection, name: &str) -> Result<bool> {
 
 /// Drops the document's SQLite tables (`{name}`, `fts_{name}`, `vec_{name}`, and any legacy `{name}_raw`)
 /// and removes its entry from `_gulfi_catalog`. Returns `true` if the document existed in the catalog.
+// gulfi[impl model.catalog.crud-drop-tables]
 pub fn delete_document(conn: &Connection, name: &str) -> Result<bool> {
     let normalized = name.trim().to_ascii_lowercase();
     validate_sql_identifier(&normalized)?;

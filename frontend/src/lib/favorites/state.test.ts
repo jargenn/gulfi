@@ -16,6 +16,7 @@ describe("favorites TEA update", () => {
 		expect(cmds).toEqual([{ type: "FETCH_FAVORITES", doc: "candidates" }]);
 	});
 
+	// ui[verify favorites.crud.load-delete-export]
 	it("loads, deletes, and formats CSV export declaratively", () => {
 		let [model, cmds] = init("candidates");
 		[model, cmds] = update(model, {
@@ -51,6 +52,7 @@ describe("favorites TEA update", () => {
 		expect(model.items).toEqual([]);
 	});
 
+	// ui[verify favorites.crud.load-delete-export]
 	it("formats bracketed favorite payloads into newline CSV", () => {
 		expect(formatFavoriteCsv(" [a, b, c] ")).toBe("a\nb\nc");
 	});

@@ -97,6 +97,8 @@ pub struct Query {
 }
 
 impl Query {
+    // gulfi[impl query.dsl.parse-operators]
+    // gulfi[impl query.dsl.reject-malformed]
     pub fn parse(input: &str) -> Result<Self, ParsingError> {
         let input_clean = clean_html(input.to_owned());
 
@@ -122,6 +124,7 @@ impl Query {
         Ok(Self { query: query_part, constraints })
     }
 
+    // gulfi[impl query.dsl.structured-filters]
     pub fn from_raw(query: impl Into<String>, filters: Vec<Filter>) -> Result<Self, ParsingError> {
         let cleaned = clean_html(query.into());
         let trimmed = cleaned.trim();

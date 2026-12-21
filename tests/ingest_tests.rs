@@ -23,6 +23,7 @@ fn table_exists(conn: &rusqlite::Connection, name: &str) -> bool {
 }
 
 #[test]
+// gulfi[verify ingest.source.bytes-csv-json]
 fn test_ingest_from_bytes_csv_and_json() {
     let mut conn = open_connection(MEMORY_DB_PATH).expect("open memory db");
 
@@ -116,6 +117,7 @@ fn test_ingest_from_bytes_csv_and_json() {
 }
 
 #[test]
+// gulfi[verify ingest.source.mixed-column-orders]
 fn test_ingest_from_file_and_directory_mixed_column_orders() {
     let dir = unique_temp_dir("mixed");
     let csv_path = dir.join("01_part.csv");
@@ -190,6 +192,8 @@ fn test_ingest_from_file_and_directory_mixed_column_orders() {
 }
 
 #[test]
+// gulfi[verify model.schema.reject-unknown-embed-cols]
+// gulfi[verify model.schema.reject-reserved-names]
 fn test_infer_rejects_unknown_embed_cols_and_reserved_names() {
     let mut conn = open_connection(MEMORY_DB_PATH).expect("open memory db");
 
@@ -239,6 +243,7 @@ fn test_infer_rejects_unknown_embed_cols_and_reserved_names() {
 }
 
 #[test]
+// gulfi[verify model.catalog.crud-drop-tables]
 fn test_catalog_crud_and_delete_drops_tables() {
     let mut conn = open_connection(MEMORY_DB_PATH).expect("open memory db");
 
@@ -275,6 +280,7 @@ fn test_catalog_crud_and_delete_drops_tables() {
 }
 
 #[test]
+// gulfi[verify ingest.index.fts-and-vec-idempotent]
 fn test_fts_rebuild_and_vec_idempotency() {
     let mut conn = open_connection(MEMORY_DB_PATH).expect("open memory db");
 

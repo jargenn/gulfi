@@ -9,6 +9,7 @@ use crate::server::{
 };
 
 #[axum::debug_handler]
+// gulfi[impl api.search.sse-stream]
 pub async fn search(
     SearchExtractor(params): SearchExtractor<SearchParams>,
     State(app): State<ServerState>,

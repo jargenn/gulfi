@@ -37,6 +37,7 @@ export function isSupportedFilename(name: string): boolean {
 	return SUPPORTED_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
+// ui[impl ingest.files.filter-supported]
 export function filterSupportedFiles(
 	fileList: FileList | File[],
 ): ExtractedFiles {

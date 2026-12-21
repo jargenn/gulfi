@@ -137,6 +137,7 @@ async fn prepare_search(
 /// - Preserves explicit `"quoted phrases"` (escaping internal quotes cleanly).
 /// - Tokenizes unquoted words into `"word"*` prefix terms joined by `AND` so multi-word
 ///   queries match non-adjacent terms without triggering FTS5 syntax errors.
+// gulfi[impl search.fts.escape-and-phrases]
 pub fn build_fts_match_expr(raw: &str) -> String {
     let mut terms = Vec::new();
     let mut chars = raw.trim().chars().peekable();
@@ -256,6 +257,7 @@ fn record_search_history(conn: &Connection, search: &StreamSearch) {
     );
 }
 
+// gulfi[impl search.fts.numeric-operators]
 pub fn build_fts_query(search: &StreamSearch) -> (String, Vec<(String, SqlParam)>) {
     let doc_name = &search.document.name;
     let mut fields = String::new();
@@ -290,6 +292,7 @@ struct RrfEntry {
     fts_score: Option<f64>,
 }
 
+// gulfi[impl search.hybrid.rrf-prefilter]
 fn execute_rrf_search(
     conn: &Connection,
     search: &StreamSearch,

@@ -15,6 +15,7 @@ pub enum CliError {
 }
 
 impl CliError {
+    // gulfi[impl cli.error.actionable-tips]
     pub fn format_tip(&self) -> String {
         use std::fmt::Write as _;
         let mut out = String::new();

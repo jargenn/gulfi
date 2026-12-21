@@ -413,6 +413,7 @@ fn observe_row(
 
 /// Inspects up to `sample_rows` across `inputs` (CSV, JSON array, or JSONL/NDJSON) and returns
 /// per-column inferred types, statistics, samples, and embedding/unique suggestions.
+// gulfi[impl model.profile.csv-delimiter-and-jsonl]
 pub fn inspect_inputs(inputs: &[ResolvedInput], sample_rows: usize) -> Result<SchemaProfile> {
     if inputs.is_empty() {
         bail!("No input files or payloads provided to inspect");
@@ -585,6 +586,7 @@ mod tests {
     use crate::ingest::reader::NamedBytes;
 
     #[test]
+    // gulfi[verify model.profile.csv-delimiter-and-jsonl]
     fn sniffs_comma_semicolon_and_tab_delimiters() {
         assert_eq!(sniff_csv_delimiter(b"a,b,c\n1,2,3\n"), b',');
         assert_eq!(sniff_csv_delimiter(b"a;b;c\n1;2;3\n"), b';');
@@ -636,6 +638,7 @@ mod tests {
     }
 
     #[test]
+    // gulfi[verify model.profile.csv-delimiter-and-jsonl]
     fn profiles_jsonl_and_flattens_nested_objects() {
         let jsonl = br#"{"id": 1, "author": {"name": "Alice"}, "tags": ["rust", "sqlite"], "summary": "A local hybrid search engine built in Rust with SQLite."}
 {"id": 2, "author": {"name": "Bob"}, "tags": ["ml"], "summary": "Fast cosine similarity over BLOB vectors without C extensions."}

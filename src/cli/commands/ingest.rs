@@ -77,6 +77,7 @@ pub fn handle<P: AsRef<Path>>(
     }
 }
 
+// gulfi[impl cli.output.ingest-summary]
 pub fn format_summary(report: &IngestReport) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();

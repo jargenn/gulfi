@@ -1,0 +1,35 @@
+@schema {id crate:tracey-config@1, cli tracey}
+
+specs (
+  {
+    name gulfi
+    include (docs/spec/gulfi/**/*.md)
+    impls (
+      {
+        name rust
+        include (src/**/*.rs)
+        exclude (target/**)
+        test_include (tests/**/*.rs)
+      }
+    )
+  }
+
+  {
+    name gulfi-ui
+    include (docs/spec/ui/**/*.md)
+    impls (
+      {
+        name frontend
+        include (
+          frontend/src/**/*.ts
+          frontend/src/**/*.js
+        )
+        exclude (
+          frontend/node_modules/**
+          frontend/src/**/*.test.ts
+        )
+        test_include (frontend/src/**/*.test.ts)
+      }
+    )
+  }
+)

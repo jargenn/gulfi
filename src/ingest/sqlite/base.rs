@@ -171,6 +171,8 @@ pub fn setup_sqlite(conn: &Connection, doc: &Document) -> Result<()> {
 
 /// Streams CSV/TSV/JSON/JSONL inputs directly into `{doc.name}`, keeping all source columns
 /// and computing labeled `_gulfi_vec_input` in Rust.
+// gulfi[impl ingest.source.bytes-csv-json]
+// gulfi[impl ingest.source.mixed-column-orders]
 pub fn ingest_inputs(
     conn: &mut Connection,
     doc: &Document,
@@ -442,6 +444,7 @@ fn assemble_vec_input(parts: &[(&str, &str)]) -> String {
 
 /// Rebuilds and optimizes the external-content FTS5 table for `doc`.
 /// Idempotent: safe to run repeatedly without duplicating FTS entries.
+// gulfi[impl ingest.index.fts-and-vec-idempotent]
 pub fn update_fts_data(
     conn: &Connection,
     doc: &Document,
@@ -475,6 +478,8 @@ pub fn update_fts_data(
 /// Incrementally generates and stores embeddings for rows in `{doc.name}` that do not yet
 /// have an entry in `vec_{doc.name}`, using a bounded worker pool and committing each chunk
 /// immediately as it arrives.
+// gulfi[impl ingest.index.fts-and-vec-idempotent]
+// gulfi[impl ingest.embed.vector-generation]
 pub fn update_vec_data(
     conn: &mut Connection,
     doc: &Document,

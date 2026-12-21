@@ -5,10 +5,12 @@ use crate::ingest::open_connection;
 
 use crate::cli::CliError;
 
+// gulfi[impl cli.output.delete-status]
 pub fn format_delete_success(doc: &str) -> String {
     format!("  ✓ Deleted document '{doc}' and its tables.")
 }
 
+// gulfi[impl cli.output.delete-status]
 pub fn format_delete_not_found(doc: &str) -> String {
     format!("No document named '{doc}' exists in the database catalog.")
 }

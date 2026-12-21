@@ -125,6 +125,7 @@ pub async fn preview_ingest(multipart: Multipart) -> Result<Json<IngestPreview>,
 /// - `concurrency`: optional max concurrent OpenAI requests (default `4`)
 /// - `base_delay_ms`: optional exponential backoff base delay in ms (default `2000`)
 #[instrument(name = "ingest.upload", skip(app, multipart))]
+// gulfi[impl api.ingest.multipart-roundtrip]
 pub async fn ingest_document(
     State(app): State<ServerState>,
     multipart: Multipart,
@@ -202,6 +203,8 @@ fn send_ndjson(
 /// (`application/x-ndjson`) progress events as files, FTS indexing, and embedding chunks
 /// complete, ending with a `done` (carrying `IngestReport`) or `error` event.
 #[instrument(name = "ingest.upload_stream", skip(app, multipart))]
+// gulfi[impl api.ingest.stream-progress]
+// gulfi[impl api.ingest.partial-embed-resilience]
 pub async fn ingest_document_stream(
     State(app): State<ServerState>,
     multipart: Multipart,
@@ -341,6 +344,7 @@ pub async fn ingest_document_stream(
     Ok(response)
 }
 
+// gulfi[impl api.ingest.reject-missing-inputs]
 async fn parse_ingest_multipart(
     mut multipart: Multipart,
 ) -> Result<(Vec<NamedBytes>, IngestOptions), HttpError> {

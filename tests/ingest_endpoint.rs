@@ -69,6 +69,7 @@ fn build_multipart_body(
 }
 
 #[tokio::test]
+// gulfi[verify api.ingest.multipart-roundtrip]
 async fn test_ingest_csv_list_and_delete_roundtrip() {
     let (state, db_path) = test_state();
     let app = build_router(state).expect("router");
@@ -165,6 +166,7 @@ async fn test_ingest_csv_list_and_delete_roundtrip() {
 }
 
 #[tokio::test]
+// gulfi[verify api.ingest.reject-missing-inputs]
 async fn test_ingest_rejects_missing_embed_cols_or_files() {
     let (state, db_path) = test_state();
     let app = build_router(state).expect("router");
@@ -191,6 +193,7 @@ async fn test_ingest_rejects_missing_embed_cols_or_files() {
 }
 
 #[tokio::test]
+// gulfi[verify model.profile.csv-delimiter-and-jsonl]
 async fn test_ingest_preview_profiles_semicolon_csv_and_jsonl() {
     let (state, db_path) = test_state();
     let app = build_router(state).expect("router");
@@ -351,6 +354,7 @@ async fn test_heterogeneous_batch_preview_and_include_cols_ingest() {
 }
 
 #[tokio::test]
+// gulfi[verify api.config.redact-secrets]
 async fn test_get_runtime_config_redacts_secrets() {
     let (mut state, db_path) = test_state();
     let mut settings = gulfi::server::configuration::Settings::default();
@@ -386,6 +390,7 @@ async fn test_get_runtime_config_redacts_secrets() {
 }
 
 #[tokio::test]
+// gulfi[verify ingest.embed.vector-generation]
 async fn test_ingest_endpoint_with_vector_strategy_generates_embeddings() {
     let mock_router = axum::Router::new().route(
         "/v1/embeddings",
@@ -463,6 +468,7 @@ async fn test_ingest_endpoint_with_vector_strategy_generates_embeddings() {
 }
 
 #[tokio::test]
+// gulfi[verify api.ingest.stream-progress]
 async fn test_ingest_stream_emits_real_progress_events() {
     let mock_router = axum::Router::new().route(
         "/v1/embeddings",
@@ -554,6 +560,7 @@ async fn test_ingest_stream_emits_real_progress_events() {
 }
 
 #[tokio::test]
+// gulfi[verify api.ingest.partial-embed-resilience]
 async fn test_ingest_stream_partial_embedding_failure_still_creates_dataset() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 

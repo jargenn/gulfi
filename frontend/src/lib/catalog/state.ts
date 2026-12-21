@@ -28,6 +28,7 @@ export function activeDocument(model: CatalogModel): DocumentSummary | null {
 	return model.documents.find((d) => d.name === model.activeName) ?? null;
 }
 
+// ui[impl catalog.format.labels-and-sizes]
 export function indexModeLabel(doc: DocumentSummary): string {
 	if (doc.fts_count > 0 && doc.vec_count > 0) return "FTS + Vectores";
 	if (doc.fts_count > 0) return "Solo FTS";
@@ -82,6 +83,8 @@ export function updateCatalog(
 				{ type: "FETCH_DOCUMENTS" },
 			);
 
+		// ui[impl catalog.selection.clear-when-empty]
+		// ui[impl catalog.selection.fallback-first]
 		case "LOAD_SUCCEEDED": {
 			const nextActive = reconcileActiveName(msg.documents, model.activeName);
 			const nextModel: CatalogModel = {
@@ -119,6 +122,7 @@ export function updateCatalog(
 				{ type: "DELETE_DOCUMENT", name: msg.name },
 			);
 
+		// ui[impl catalog.delete.select-next]
 		case "DELETE_SUCCEEDED": {
 			const remaining = model.documents.filter((doc) => doc.name !== msg.name);
 			const nextActive = reconcileActiveName(remaining, model.activeName);

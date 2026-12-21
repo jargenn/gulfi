@@ -17,6 +17,7 @@ import {
 } from "./state";
 
 describe("search TEA update", () => {
+	// ui[verify search.url.hydrate-params]
 	it("hydrates initial state from URL search params", () => {
 		const [model] = initSearch(
 			"candidates",
@@ -30,6 +31,7 @@ describe("search TEA update", () => {
 		expect(model.k).toBe(50);
 	});
 
+	// ui[verify search.strategy.fts-fallback]
 	it("falls back to Fts when active dataset has no vectors", () => {
 		let [model] = initSearch(
 			"candidates",
@@ -53,6 +55,7 @@ describe("search TEA update", () => {
 		expect(model.strategy).toBe("Fts");
 	});
 
+	// ui[verify search.results.paginate-and-select]
 	it("fetches results, tracks elapsed ms, paginates purely, and selects columns", () => {
 		let [model, cmds] = initSearch("candidates");
 		[model] = updateSearch(model, { type: "SET_QUERY", query: "rust" });
@@ -134,6 +137,7 @@ describe("search TEA update", () => {
 		);
 	});
 
+	// ui[verify search.filters.append-chips]
 	it("appends filter chips cleanly and focuses search input", () => {
 		expect(appendFilterChip("", "city")).toBe("city:");
 		expect(appendFilterChip("rust", "city")).toBe("rust, city:");
@@ -148,6 +152,7 @@ describe("search TEA update", () => {
 		expect(cmds).toEqual([{ type: "FOCUS_SEARCH_INPUT" }]);
 	});
 
+	// ui[verify search.cells.strip-and-truncate]
 	it("strips HTML markup from highlighted cells", () => {
 		expect(stripHtml(" <mark>Hello</mark>\nWorld ")).toBe("HelloWorld");
 	});
@@ -171,6 +176,7 @@ describe("search TEA update", () => {
 		expect(model.expandedCells).toEqual([]);
 	});
 
+	// ui[verify search.favorites.inline-prompt]
 	it("handles inline favorite prompt without imperative modals", () => {
 		let [model, cmds] = initSearch("candidates");
 		[model] = updateSearch(model, { type: "SET_QUERY", query: "rust" });
@@ -206,6 +212,7 @@ describe("search TEA update", () => {
 		expect(model.favoriteSaved).toBe(true);
 	});
 
+	// ui[verify search.columns.debug-hidden-default]
 	it("hides debug columns by default and lets users toggle visibility", () => {
 		let [model] = initSearch("candidates");
 		[model] = updateSearch(model, {
@@ -256,6 +263,7 @@ describe("search TEA update", () => {
 		expect(model.hiddenColumnIndices).toEqual([4, 5, 6, 7, 0]);
 	});
 
+	// ui[verify search.columns.reorder-and-export]
 	it("reorders columns without mutating rows, preserves order across searches, and respects order in CSV export", () => {
 		let [model] = initSearch("candidates");
 		[model] = updateSearch(model, {
@@ -300,6 +308,7 @@ describe("search TEA update", () => {
 		expect(model.columnOrder).toEqual([0, 1, 2]);
 	});
 
+	// ui[verify search.params.result-limit]
 	it("includes voluntary result limit in search query params when set", () => {
 		let [model] = initSearch("candidates");
 		[model] = updateSearch(model, { type: "SET_QUERY", query: "rust" });

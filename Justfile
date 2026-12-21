@@ -59,5 +59,12 @@ nix-build-static:
     nix build .#static -L
     file ./result/bin/gulfi
 
+# Launch the interactive Tracey spec dashboard
+tracey *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tracey_bin="$(command -v tracey || echo "$HOME/.cargo/bin/tracey")"
+    exec "$tracey_bin" web --open {{args}}
+
 ci: check test machete audit deny bundle
 

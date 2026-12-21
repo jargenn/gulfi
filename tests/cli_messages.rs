@@ -15,6 +15,7 @@ fn check(actual: impl ToString, expect: Expect) {
 }
 
 #[test]
+// gulfi[verify cli.output.ingest-summary]
 fn ingest_summary_rows_only() {
     let report = IngestReport {
         document: Document { name: "candidates".into(), fields: vec![] },
@@ -35,6 +36,7 @@ fn ingest_summary_rows_only() {
 }
 
 #[test]
+// gulfi[verify cli.output.ingest-summary]
 fn ingest_summary_with_fts_and_vec() {
     let report = IngestReport {
         document: Document { name: "articles".into(), fields: vec![] },
@@ -89,6 +91,7 @@ fn ingest_event_messages() {
 }
 
 #[test]
+// gulfi[verify cli.output.delete-status]
 fn delete_success_and_not_found_messages() {
     check(
         format_delete_success("articles"),
@@ -101,6 +104,7 @@ fn delete_success_and_not_found_messages() {
 }
 
 #[test]
+// gulfi[verify cli.error.actionable-tips]
 fn cli_error_tips() {
     let json_err: serde_json::Error =
         serde_json::from_str::<serde_json::Value>("{bad}").unwrap_err();
@@ -164,6 +168,7 @@ Options:
 }
 
 #[test]
+// gulfi[verify cli.osc7501.progress-sequences]
 fn osc7501_sequences() {
     // Spec-conformance check against the canonical example from the OSC 7501 docs:
     // https://www.superlogical.com/rex/docs/build/program-status

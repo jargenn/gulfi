@@ -21,6 +21,7 @@ const sampleHistory: History = {
 };
 
 describe("history TEA update", () => {
+	// ui[verify history.items.fetch-and-delete]
 	it("fetches and deletes full history items", () => {
 		let [model, cmds] = initHistory("candidates");
 		expect(cmds).toEqual([{ type: "FETCH_HISTORY_FULL", doc: "candidates" }]);
@@ -49,6 +50,7 @@ describe("history TEA update", () => {
 		expect(model.items).toEqual([]);
 	});
 
+	// ui[verify history.floating.select-and-url]
 	it("opens floating history, fetches summary, and emits trimmed query selection", () => {
 		let [model, cmds] = initFloatingHistory("candidates");
 		expect(model.visible).toBe(false);
@@ -70,6 +72,7 @@ describe("history TEA update", () => {
 		]);
 	});
 
+	// ui[verify history.floating.select-and-url]
 	it("builds search URL from history item", () => {
 		const url = buildHistorySearchUrl(sampleHistory);
 		expect(url).toContain("query=rust%2C+city%3ACordoba");

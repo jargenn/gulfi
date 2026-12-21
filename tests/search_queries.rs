@@ -22,6 +22,7 @@ use moka::future::Cache;
 use tower::ServiceExt;
 
 #[test]
+// gulfi[verify search.fts.escape-and-phrases]
 fn test_fts_match_expr_escaping_and_phrases() {
     assert_eq!(build_fts_match_expr("rust sqlite"), "\"rust\"* AND \"sqlite\"*");
     assert_eq!(
@@ -32,6 +33,7 @@ fn test_fts_match_expr_escaping_and_phrases() {
 }
 
 #[test]
+// gulfi[verify search.fts.numeric-operators]
 fn test_fts_query_numeric_ranges_and_operators() {
     let mut conn = open_connection(MEMORY_DB_PATH).expect("memory db");
     let csv = b"email,city,age,status,bio\n\
@@ -91,6 +93,7 @@ d@x.com,Mendoza,100,active,Rust and SQLite architect\n"
 }
 
 #[test]
+// gulfi[verify search.hybrid.rrf-prefilter]
 fn test_rrf_prefilter_and_scores() {
     let mut conn = open_connection(MEMORY_DB_PATH).expect("memory db");
     let csv = b"email,city,bio\n\
@@ -177,6 +180,7 @@ another@x.com,Salta,completely different topic\n"
 }
 
 #[tokio::test]
+// gulfi[verify api.search.sse-stream]
 async fn test_http_search_sse_with_structured_filters_and_matching_metadata() {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
     let db_path = std::env::temp_dir().join(format!("gulfi_search_sse_{nanos}.db"));
@@ -282,6 +286,7 @@ async fn test_http_search_sse_with_structured_filters_and_matching_metadata() {
 }
 
 #[tokio::test]
+// gulfi[verify api.search.invalid-filters-path]
 async fn test_invalid_filters_json_reports_field_path() {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
     let db_path = std::env::temp_dir().join(format!("gulfi_search_bad_filter_{nanos}.db"));

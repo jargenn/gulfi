@@ -194,6 +194,8 @@ pub fn sanitize_identifier(raw: &str) -> String {
 
 /// Infers a `Document` schema from one or more CSV/TSV/JSON/JSONL inputs using the schema
 /// profiler, auto-sanitizing headers and validating `embed_cols` (or `"auto"`) and `unique_cols`.
+// gulfi[impl model.schema.reject-unknown-embed-cols]
+// gulfi[impl model.schema.reject-reserved-names]
 pub fn infer_document_from_inputs(
     default_name: &str,
     name_override: Option<&str>,

@@ -6,6 +6,7 @@ import {
 } from "./format";
 
 describe("Spanish error formatter", () => {
+	// ui[verify errors.es.invalid-fields]
 	it("formats structured invalid_fields errors in Spanish", () => {
 		const msg = formatApiError({
 			code: "invalid_fields",
@@ -18,6 +19,7 @@ describe("Spanish error formatter", () => {
 		expect(msg).toBe("Campos inválidos: [foo]. Campos válidos: [city, bio].");
 	});
 
+	// ui[verify errors.es.csv-utf8-location]
 	it("translates CSV UTF-8 location errors with filename, line, and column", () => {
 		const msg = formatApiError({
 			code: "invalid_input",
@@ -29,6 +31,7 @@ describe("Spanish error formatter", () => {
 		expect(msg).toContain("Latin-1/Windows-1252");
 	});
 
+	// ui[verify errors.es.http-json-body]
 	it("reads HttpError JSON responses ({ code, err }) instead of leaking raw JSON", async () => {
 		const response = new Response(
 			JSON.stringify({
@@ -41,6 +44,7 @@ describe("Spanish error formatter", () => {
 		expect(msg).toBe("Debés elegir al menos una columna para embeber.");
 	});
 
+	// ui[verify errors.es.network-type-error]
 	it("translates browser network TypeErrors into Spanish", () => {
 		expect(
 			formatThrownError(new TypeError("Failed to fetch"), "fetch_config"),

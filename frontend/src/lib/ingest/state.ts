@@ -207,6 +207,7 @@ function ensureInList(list: string[], item: string): string[] {
 	return list.includes(item) ? list : [...list, item];
 }
 
+// ui[impl ingest.columns.toggle-consistency]
 export function canSubmit(model: IngestModel): boolean {
 	return (
 		model.step === "configure" &&
@@ -334,6 +335,8 @@ export function update(
 			);
 		}
 
+		// ui[impl ingest.preview.suggested-columns]
+		// ui[impl ingest.preview.heterogeneous-tabs]
 		case "PREVIEW_SUCCEEDED": {
 			if (model.step !== "previewing") return noCmd(model);
 			const cols = msg.preview.profile.columns;
@@ -436,6 +439,7 @@ export function update(
 			});
 		}
 
+		// ui[impl ingest.stream.progress-and-select]
 		case "SUBMIT_REQUESTED": {
 			if (model.step !== "configure" || !canSubmit(model)) return noCmd(model);
 			const datasetName = model.datasetName.trim();

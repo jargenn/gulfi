@@ -9,6 +9,7 @@ impl<T> SearchExtractor<T>
 where
     T: DeserializeOwned,
 {
+    // gulfi[impl api.search.invalid-filters-path]
     pub fn try_from_uri(value: &Uri) -> Result<Self, HttpError> {
         let query = value.query().unwrap_or_default();
         let params = serde_urlencoded::from_str(query)?;

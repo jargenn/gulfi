@@ -29,6 +29,7 @@ export type FavoritesCmd =
 	| { type: "DELETE_FAVORITE"; doc: string; nombre: string }
 	| { type: "DOWNLOAD_CSV"; csv: string; filename: string };
 
+// ui[impl favorites.crud.load-delete-export]
 export function formatFavoriteCsv(data: string): string {
 	const cleaned = data.trim().replace(/^(\[)+|(\])+$/g, "");
 	return cleaned

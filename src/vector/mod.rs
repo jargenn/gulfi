@@ -211,6 +211,7 @@ impl Ord for HeapItem {
 /// Streams candidate vectors from `vec_{doc_name}` (applying exact SQL pre-filtering when
 /// `filter_where` is provided) and returns the top `k` nearest neighbors ordered by ascending
 /// cosine distance with 1-based `rank_number`.
+// gulfi[impl search.vector.cosine-similarity]
 pub fn search_top_k(
     conn: &Connection,
     doc_name: &str,
@@ -300,6 +301,7 @@ mod tests {
     use crate::ingest::{MEMORY_DB_PATH, open_connection};
 
     #[test]
+    // gulfi[verify search.vector.cosine-similarity]
     fn cosine_distance_basic_cases() {
         let a = [1.0_f32, 0.0, 0.0, 0.0, 0.0];
         let b = [1.0_f32, 0.0, 0.0, 0.0, 0.0];
@@ -329,6 +331,7 @@ mod tests {
     }
 
     #[test]
+    // gulfi[verify search.vector.cosine-similarity]
     fn search_top_k_ordering_and_prefiltering() {
         let conn = open_connection(MEMORY_DB_PATH).expect("open memory db");
         conn.execute_batch(
