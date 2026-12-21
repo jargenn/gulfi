@@ -150,6 +150,7 @@
                 cargo-edit
                 cargo-watch
                 cargo-machete
+                cargo-msrv
                 cargo-outdated
                 hyperfine
               ]

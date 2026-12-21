@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/jargenn/gulfi/actions/workflows/ci.yml/badge.svg)](https://github.com/jargenn/gulfi/actions/workflows/ci.yml)
 [![Release](https://github.com/jargenn/gulfi/actions/workflows/release.yml/badge.svg)](https://github.com/jargenn/gulfi/actions/workflows/release.yml)
+[![MSRV](https://img.shields.io/badge/MSRV-1.91.1-orange?logo=rust)](rust-toolchain.toml)
 
 A lightweight, single-binary local search engine backed by SQLite (`FTS5`) and pure-Rust vector search.
 
