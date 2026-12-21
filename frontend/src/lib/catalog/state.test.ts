@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vite-plus/test";
+import type { DocumentSummary } from "../types";
+import {
+	activeDocument,
+	indexModeLabel,
+	initCatalog,
+	updateCatalog,
+} from "./state";
+
+const makeDoc = (
+	name: string,
+	fts_count: number,
+	vec_count: number,
+): DocumentSummary => ({
+	name,
+	fields: [{ name: "body", unique: false, vec_input: true }],
+	row_count: 42,
+	fts_count,
+	vec_count,
+	embedding_model: "text-embedding-3-small",
+	updated_at: "2026-12-20 18:00:00",
+});
+
+describe("catalog TEA update", () => {
+	it("clears stale active selection when catalog is empty", () => {
+		let [model, cmds] = initCatalog("deleted_doc");
+		expect(cmds).toEqual([{ type: "FETCH_DOCUMENTS" }]);
+
+		[model, cmds] = updateCatalog(model, {
+			type: "LOAD_SUCCEEDED",
+			documents: [],
+		});
+		expect(model.activeName).toBeNull();
+		expect(cmds).toEqual([{ type: "SYNC_SELECTED_DOCUMENT", name: null }]);
+	});
+
+	it("falls back to first available dataset when saved selection is missing", () => {
+		let [model, cmds] = initCatalog("stale");
+		const docs = [makeDoc("articles", 42, 42), makeDoc("notes", 42, 0)];
+
+		[model, cmds] = updateCatalog(model, {
+			type: "LOAD_SUCCEEDED",
+			documents: docs,
+		});
+		expect(model.activeName).toBe("articles");
+		expect(activeDocument(model)?.row_count).toBe(42);
+		expect(cmds).toEqual([
+			{ type: "SYNC_SELECTED_DOCUMENT", name: "articles" },
+		]);
+	});
+
+	it("deletes active dataset and selects next remaining dataset", () => {
+		let [model, cmds] = initCatalog("articles");
+		[model] = updateCatalog(model, {
+			type: "LOAD_SUCCEEDED",
+			documents: [makeDoc("articles", 42, 42), makeDoc("notes", 42, 0)],
+		});
+
+		[model, cmds] = updateCatalog(model, {
+			type: "DELETE_REQUESTED",
+			name: "articles",
+		});
+		expect(model.deletingName).toBe("articles");
+		expect(cmds).toEqual([{ type: "DELETE_DOCUMENT", name: "articles" }]);
+
+		[model, cmds] = updateCatalog(model, {
+			type: "DELETE_SUCCEEDED",
+			name: "articles",
+		});
+		expect(model.documents).toHaveLength(1);
+		expect(model.activeName).toBe("notes");
+		expect(cmds).toEqual([{ type: "SYNC_SELECTED_DOCUMENT", name: "notes" }]);
+	});
+
+	it("formats Spanish index mode labels", () => {
+		expect(indexModeLabel(makeDoc("a", 10, 10))).toBe("FTS + Vectores");
+		expect(indexModeLabel(makeDoc("b", 10, 0))).toBe("Solo FTS");
+		expect(indexModeLabel(makeDoc("c", 0, 10))).toBe("Solo Vectores");
+		expect(indexModeLabel(makeDoc("d", 0, 0))).toBe("Sin índice");
+	});
+});

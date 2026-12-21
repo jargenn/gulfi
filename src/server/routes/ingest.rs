@@ -5,17 +5,64 @@ use axum::{
     extract::{Multipart, State},
     http::StatusCode,
 };
-use crate::ingest::{
-    Filetype, IngestOptions, IngestReport, IngestSource, IngestStrategy, NamedBytes,
-};
+use serde::{Deserialize, Serialize};
 use tracing::instrument;
 
+use crate::ingest::{
+    DEFAULT_PROFILE_SAMPLE_ROWS, Filetype, IngestOptions, IngestReport, IngestSource,
+    IngestStrategy, NamedBytes, ResolvedInput, SchemaProfile, inspect_inputs, sanitize_identifier,
+};
 use crate::server::{into_http::HttpError, startup::ServerState};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IngestPreview {
+    pub suggested_name: String,
+    pub files: usize,
+    pub profile: SchemaProfile,
+}
+
+/// `POST /api/ingest/preview`
+///
+/// Accepts `multipart/form-data` with one or more `file` parts (`.csv`, `.tsv`, `.json`,
+/// `.jsonl`, `.ndjson`) and returns inferred column metadata, sample values, and suggested
+/// `embed` / `unique` columns without modifying the database.
+#[instrument(name = "ingest.preview", skip(multipart))]
+pub async fn preview_ingest(multipart: Multipart) -> Result<Json<IngestPreview>, HttpError> {
+    let (files, options) = parse_ingest_multipart(multipart).await?;
+
+    if files.is_empty() {
+        return Err(HttpError::invalid_input(
+            "At least one 'file' part (.csv, .tsv, .json, .jsonl, or .ndjson) is required",
+        ));
+    }
+
+    let raw_stem = options.name.unwrap_or_else(|| {
+        Path::new(&files[0].name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("document")
+            .to_owned()
+    });
+    let sanitized = sanitize_identifier(&raw_stem);
+    let suggested_name = if sanitized.is_empty() { "document".to_owned() } else { sanitized };
+
+    let file_count = files.len();
+    let inputs: Vec<ResolvedInput> = files.into_iter().map(ResolvedInput::Bytes).collect();
+
+    let profile = tokio::task::spawn_blocking(move || {
+        inspect_inputs(&inputs, DEFAULT_PROFILE_SAMPLE_ROWS)
+    })
+    .await
+    .map_err(|e| HttpError::Internal { err: format!("Preview task failed: {e}") })?
+    .map_err(|e| HttpError::invalid_input(e.to_string()))?;
+
+    Ok(Json(IngestPreview { suggested_name, files: file_count, profile }))
+}
 
 /// `POST /api/ingest`
 ///
 /// Accepts `multipart/form-data` with:
-/// - `file`: one or more `.csv` / `.json` files
+/// - `file`: one or more `.csv` / `.tsv` / `.json` / `.jsonl` / `.ndjson` files
 /// - `embed_cols`: required column names to embed (comma-separated or repeated)
 /// - `name`: optional document name override
 /// - `unique_cols`: optional unique column names (comma-separated or repeated)
@@ -27,8 +74,44 @@ use crate::server::{into_http::HttpError, startup::ServerState};
 #[instrument(name = "ingest.upload", skip(app, multipart))]
 pub async fn ingest_document(
     State(app): State<ServerState>,
-    mut multipart: Multipart,
+    multipart: Multipart,
 ) -> Result<(StatusCode, Json<IngestReport>), HttpError> {
+    let (mut files, options) = parse_ingest_multipart(multipart).await?;
+
+    if files.is_empty() {
+        return Err(HttpError::invalid_input(
+            "At least one 'file' part (.csv, .tsv, .json, .jsonl, or .ndjson) is required",
+        ));
+    }
+
+    if options.embed_cols.is_empty() {
+        return Err(HttpError::invalid_input(
+            "At least one column must be specified in 'embed_cols'",
+        ));
+    }
+
+    let source = if files.len() == 1 {
+        IngestSource::Bytes(files.remove(0))
+    } else {
+        IngestSource::Batch(files)
+    };
+
+    let client = matches!(options.strategy, IngestStrategy::Vector | IngestStrategy::All)
+        .then(|| app.embeddings_provider.clone());
+
+    let report = app
+        .with_db(move |conn| {
+            crate::ingest::ingest(conn, source, &options, client.as_ref(), None)
+                .map_err(|e| HttpError::invalid_input(e.to_string()))
+        })
+        .await?;
+
+    Ok((StatusCode::CREATED, Json(report)))
+}
+
+async fn parse_ingest_multipart(
+    mut multipart: Multipart,
+) -> Result<(Vec<NamedBytes>, IngestOptions), HttpError> {
     let mut files: Vec<NamedBytes> = Vec::new();
     let mut options = IngestOptions::default();
 
@@ -107,35 +190,7 @@ pub async fn ingest_document(
         }
     }
 
-    if files.is_empty() {
-        return Err(HttpError::invalid_input(
-            "At least one 'file' part (.csv or .json) is required",
-        ));
-    }
-
-    if options.embed_cols.is_empty() {
-        return Err(HttpError::invalid_input(
-            "At least one column must be specified in 'embed_cols'",
-        ));
-    }
-
-    let source = if files.len() == 1 {
-        IngestSource::Bytes(files.remove(0))
-    } else {
-        IngestSource::Batch(files)
-    };
-
-    let client = matches!(options.strategy, IngestStrategy::Vector | IngestStrategy::All)
-        .then(|| app.embeddings_provider.clone());
-
-    let report = app
-        .with_db(move |conn| {
-            crate::ingest::ingest(conn, source, &options, client.as_ref(), None)
-                .map_err(|e| HttpError::invalid_input(e.to_string()))
-        })
-        .await?;
-
-    Ok((StatusCode::CREATED, Json(report)))
+    Ok((files, options))
 }
 
 async fn read_text_field(field: axum::extract::multipart::Field<'_>) -> Result<String, HttpError> {

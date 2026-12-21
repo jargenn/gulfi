@@ -54,7 +54,7 @@ function isActive(path: string) {
     <nav>
         <ul>
             <li class={isActive("/") ? "active" : ""}>
-                <a href="/" title="Busqueda">
+                <a href="/" title="Búsqueda">
                     <span class="icon">
                         <svg
                             xmlns="http://www.w3.org/2000/svg"
@@ -73,12 +73,41 @@ function isActive(path: string) {
                         >
                     </span>
                     {#if isExpanded}
-                        <span class="label">Busqueda</span>
+                        <span class="label">Búsqueda</span>
+                    {/if}
+                </a>
+            </li>
+            <li class={isActive("/ingest") ? "active" : ""}>
+                <a href="/ingest" title="Cargar">
+                    <span class="icon">
+                        <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            width="24"
+                            height="24"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            class="lucide lucide-upload"
+                            ><path
+                                d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"
+                            /><polyline points="17 8 12 3 7 8" /><line
+                                x1="12"
+                                x2="12"
+                                y1="3"
+                                y2="15"
+                            /></svg
+                        >
+                    </span>
+                    {#if isExpanded}
+                        <span class="label">Cargar</span>
                     {/if}
                 </a>
             </li>
             <li class={isActive("/favorites") ? "active" : ""}>
-                <a href="/favorites" title="Favorites">
+                <a href="/favorites" title="Favoritos">
                     <span class="icon"
                         ><svg
                             xmlns="http://www.w3.org/2000/svg"
@@ -97,13 +126,13 @@ function isActive(path: string) {
                         ></span
                     >
                     {#if isExpanded}
-                        <span class="label">Favorites</span>
+                        <span class="label">Favoritos</span>
                     {/if}
                 </a>
             </li>
 
             <li class={isActive("/history") ? "active" : ""}>
-                <a href="/history" title="History">
+                <a href="/history" title="Historial">
                     <span class="icon"
                         ><svg
                             xmlns="http://www.w3.org/2000/svg"
@@ -122,7 +151,7 @@ function isActive(path: string) {
                         ></span
                     >
                     {#if isExpanded}
-                        <span class="label">History</span>
+                        <span class="label">Historial</span>
                     {/if}
                 </a>
             </li>

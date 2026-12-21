@@ -34,6 +34,14 @@ export type Document = {
 	fields: Field[];
 };
 
+export type DocumentSummary = Document & {
+	row_count: number;
+	fts_count: number;
+	vec_count: number;
+	embedding_model: string;
+	updated_at: string;
+};
+
 export type ServerError =
 	| InternalError
 	| BadRequestError

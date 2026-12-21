@@ -1,50 +1,150 @@
 <script lang="ts">
-import type { TableContent } from "./types";
+import { cellKey, cellPreviewText, isCellLong } from "./search/state";
 
-export let table: TableContent;
-export const isLoading: boolean = false;
-export const isStreaming: boolean = false;
-export const streamingCount: number = 0;
+let {
+	columns,
+	rows,
+	statusMessage,
+	isStreaming,
+	streamingCount,
+	page,
+	totalPages,
+	rowOffset,
+	expandedCells,
+	selectedHeader,
+	onPageChange,
+	onSelectColumn,
+	onToggleCell,
+	onInspectRow,
+}: {
+	columns: string[];
+	rows: string[][];
+	statusMessage: string;
+	isStreaming: boolean;
+	streamingCount: number;
+	page: number;
+	totalPages: number;
+	rowOffset: number;
+	expandedCells: string[];
+	selectedHeader: string | null;
+	onPageChange: (page: number) => void;
+	onSelectColumn: (columnIndex: number) => void;
+	onToggleCell: (key: string) => void;
+	onInspectRow: (rowIndex: number) => void;
+} = $props();
 </script>
 
-{#if isLoading || isStreaming}
-    <div class="status-indicator {isLoading || isStreaming ? 'loading' : 'completed'}">
-        <div class="status-text">
-            {#if isLoading}
-                Buscando data...
-            {:else if isStreaming}
-                Buscando data... ({streamingCount})
-            {/if}
-        </div>
+{#if isStreaming && rows.length === 0}
+    <div class="skeleton-table" aria-busy="true" aria-label="Cargando resultados">
+        <div class="skeleton-header">Buscando resultados...</div>
+        {#each [0, 1, 2, 3, 4] as idx (idx)}
+            <div class="skeleton-row">
+                <div class="skeleton-bar short"></div>
+                <div class="skeleton-bar medium"></div>
+                <div class="skeleton-bar long"></div>
+            </div>
+        {/each}
+    </div>
+{:else if isStreaming}
+    <div class="stream-pill">
+        Recibiendo resultados ({streamingCount})...
     </div>
 {/if}
 
-{#if table.columns.length > 0}
+{#if columns.length > 0}
     <div class="tooltip">
         Haz click en las columnas que quieras exportar a CSV, se acumularan
         hasta que presiones descargar!
     </div>
     <div class="table-header">
-        <div class="result-count">{table.msg}</div>
-        <div class="pagination"></div>
+        <div class="result-count">{statusMessage}</div>
+        <div class="pagination">
+            <button
+                type="button"
+                disabled={page <= 0}
+                onclick={() => onPageChange(0)}
+            >
+                &laquo;
+            </button>
+            <button
+                type="button"
+                disabled={page <= 0}
+                onclick={() => onPageChange(page - 1)}
+            >
+                &lsaquo;
+            </button>
+            <span class="page-info">Página {page + 1} de {totalPages}</span>
+            <button
+                type="button"
+                disabled={page >= totalPages - 1}
+                onclick={() => onPageChange(page + 1)}
+            >
+                &rsaquo;
+            </button>
+            <button
+                type="button"
+                disabled={page >= totalPages - 1}
+                onclick={() => onPageChange(totalPages - 1)}
+            >
+                &raquo;
+            </button>
+        </div>
     </div>
     <table class="modern-table" id="table-content">
         <thead>
             <tr>
-                {#each table.columns as column}
-                    <th scope="col" style="cursor:pointer">{column}</th>
+                <th scope="col" class="inspect-col">Detalle</th>
+                {#each columns as column, index (column)}
+                    <th
+                        scope="col"
+                        class:selected-col={selectedHeader === column}
+                        onclick={() => onSelectColumn(index)}
+                    >
+                        {column}
+                    </th>
                 {/each}
             </tr>
         </thead>
         <tbody>
-            {#each table.rows as row}
+            {#each rows as row, rowIdx (rowOffset + rowIdx)}
                 <tr>
-                    {#each row as cell}
+                    <td class="inspect-cell">
+                        <button
+                            type="button"
+                            class="inspect-btn"
+                            title="Ver fila completa"
+                            onclick={() => onInspectRow(rowOffset + rowIdx)}
+                        >
+                            Ver
+                        </button>
+                    </td>
+                    {#each row as cell, cellIdx (cellIdx)}
+                        {@const key = cellKey(rowOffset + rowIdx, cellIdx)}
+                        {@const longCell = Boolean(cell) && isCellLong(cell)}
+                        {@const expanded = expandedCells.includes(key)}
                         <td>
-                            {#if cell}
-                                {@html cell}
-                            {:else}
+                            {#if !cell}
                                 &nbsp;
+                            {:else if longCell && !expanded}
+                                <span class="cell-collapsed">{cellPreviewText(cell)}</span>
+                                <button
+                                    type="button"
+                                    class="cell-toggle"
+                                    onclick={() => onToggleCell(key)}
+                                >
+                                    Ver más
+                                </button>
+                            {:else if longCell}
+                                <div class="cell-expanded">{@html cell}</div>
+                                <button
+                                    type="button"
+                                    class="cell-toggle"
+                                    onclick={() => onToggleCell(key)}
+                                >
+                                    Ver menos
+                                </button>
+                            {:else}
+                                {@html cell}
                             {/if}
                         </td>
                     {/each}
@@ -78,15 +178,20 @@ export const streamingCount: number = 0;
         padding: 12px;
         font-size: 16px;
         background: var(--my-light-gray);
-        font-weight: bold;
         font-weight: 600;
         text-transform: uppercase;
         letter-spacing: 0.5px;
+        cursor: pointer;
     }
 
     .modern-table th:hover {
         background-color: #f9fafb;
         color: var(--my-green);
+    }
+
+    .modern-table th.selected-col {
+        color: var(--my-dark-green);
+        background-color: #e2efe7;
     }
 
     .modern-table th:active {
@@ -96,55 +201,124 @@ export const streamingCount: number = 0;
     .modern-table td {
         padding: 12px;
         border-top: 1px solid rgba(0, 0, 0, 0.05);
+        vertical-align: top;
+    }
+
+    .cell-collapsed,
+    .cell-expanded {
+        word-break: break-word;
+    }
+
+    .cell-toggle {
+        display: inline-block;
+        margin-left: 0.4rem;
+        margin-top: 0.2rem;
+        padding: 0.1rem 0.45rem;
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--my-dark-green);
+        background: #e2efe7;
+        border: 1px solid var(--my-green);
+        border-radius: 4px;
+        cursor: pointer;
+    }
+
+    .cell-toggle:hover {
+        background: var(--my-green);
+        color: white;
+    }
+
+    .inspect-col {
+        width: 4.5rem;
+        cursor: default;
+    }
+
+    .inspect-cell {
+        white-space: nowrap;
+    }
+
+    .inspect-btn {
+        padding: 0.2rem 0.5rem;
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--my-dark-gray);
+        background: var(--my-light-gray);
+        border: 1px solid #d5d9df;
+        border-radius: 4px;
+        cursor: pointer;
+    }
+
+    .inspect-btn:hover {
+        border-color: var(--my-dark-green);
+        color: var(--my-dark-green);
     }
 
     .modern-table tr:hover {
         background-color: rgba(0, 0, 0, 0.02);
     }
 
-    .status-indicator {
-        padding: 12px 20px;
-        margin: 10px 0;
-        border-radius: 8px;
-        text-align: center;
+    .skeleton-table {
+        margin: 1.5rem 2rem;
+        background: white;
+        border: 1px solid #e2e6eb;
+        border-radius: var(--my-border-radius);
+        padding: 1rem 1.25rem;
+        box-shadow: var(--my-shadow);
+    }
+
+    .skeleton-header {
+        font-size: 0.88rem;
         font-weight: 600;
-        font-size: 0.95rem;
-        transition: all 0.3s ease;
+        color: var(--my-mid-gray);
+        margin-bottom: 0.9rem;
     }
 
-    .status-indicator.loading {
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-        color: white;
-        box-shadow: 0 0 20px rgba(102, 126, 234, 0.4);
-        animation: glow-pulse 2s ease-in-out infinite alternate;
+    .skeleton-row {
+        display: grid;
+        grid-template-columns: 1fr 2fr 3fr;
+        gap: 1rem;
+        padding: 0.7rem 0;
+        border-top: 1px solid #eef0f3;
     }
 
-    .status-indicator.completed {
-        background: linear-gradient(135deg, #56ab2f 0%, #a8e6cf 100%);
-        color: white;
-        box-shadow: 0 0 15px rgba(86, 171, 47, 0.3);
+    .skeleton-bar {
+        height: 12px;
+        border-radius: 6px;
+        background: linear-gradient(90deg, #eceff3 25%, #f6f8fa 50%, #eceff3 75%);
+        background-size: 200% 100%;
+        animation: shimmer 1.1s linear infinite;
     }
 
-    .status-text {
-        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+    .skeleton-bar.short {
+        width: 70%;
     }
 
-    @keyframes glow-pulse {
+    .skeleton-bar.medium {
+        width: 85%;
+    }
+
+    .skeleton-bar.long {
+        width: 95%;
+    }
+
+    .stream-pill {
+        display: inline-flex;
+        align-items: center;
+        margin: 0.75rem 2rem 0;
+        padding: 0.35rem 0.75rem;
+        border-radius: 999px;
+        background: #e2efe7;
+        color: var(--my-dark-green);
+        font-size: 0.82rem;
+        font-weight: 600;
+    }
+
+    @keyframes shimmer {
         0% {
-            box-shadow: 0 0 20px rgba(102, 126, 234, 0.4);
-            transform: scale(1);
+            background-position: 200% 0;
         }
         100% {
-            box-shadow: 0 0 30px rgba(102, 126, 234, 0.8);
-            transform: scale(1.02);
-        }
-    }
-
-    /* Responsive design for status indicator */
-    @media (max-width: 768px) {
-        .status-indicator {
-            font-size: 0.9rem;
-            padding: 10px 16px;
+            background-position: -200% 0;
         }
     }
 </style>

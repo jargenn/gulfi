@@ -38,7 +38,8 @@ use crate::server::formatter::ColoredOnResponse;
 use crate::server::into_http::HttpError;
 use crate::server::routes::{
     add_favoritos, auth, delete_document, delete_favoritos, delete_historial, documents, favoritos,
-    health_check, historial_detailed, historial_summary, ingest_document, search, serve_assets,
+    health_check, historial_detailed, historial_summary, ingest_document, preview_ingest, search,
+    serve_assets,
 };
 use crate::types::SearchStrategy;
 
@@ -255,6 +256,7 @@ pub fn build_router(state: ServerState) -> Result<Router> {
 
     let ingest_routes = Router::new()
         .route("/ingest", post(ingest_document))
+        .route("/ingest/preview", post(preview_ingest))
         .layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES));
 
     let frontend_routes =

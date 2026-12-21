@@ -7,9 +7,11 @@ import Fallback from "./routes/Fallback.svelte";
 import Favorites from "./routes/Favorites.svelte";
 import History from "./routes/History.svelte";
 import Home from "./routes/Home.svelte";
+import Ingest from "./routes/Ingest.svelte";
 
 const RouteName = {
     Home: "home",
+    Ingest: "ingest",
     Favorites: "favorites",
     History: "history",
     Fallback: "fallback",
@@ -22,6 +24,12 @@ export const routes: Readonly<Route<RouteNames>[]> = [
         name: RouteName.Home,
         path: "/",
         component: Home,
+    },
+
+    {
+        name: RouteName.Ingest,
+        path: "/ingest",
+        component: Ingest,
     },
 
     {

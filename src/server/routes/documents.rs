@@ -3,13 +3,15 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use crate::ingest::{Document, list_documents};
+use crate::ingest::{DocumentSummary, list_document_summaries};
 
 use crate::server::{into_http::HttpError, startup::ServerState};
 
-pub async fn documents(State(app): State<ServerState>) -> Result<Json<Vec<Document>>, HttpError> {
+pub async fn documents(
+    State(app): State<ServerState>,
+) -> Result<Json<Vec<DocumentSummary>>, HttpError> {
     let docs = app
-        .with_db(|conn| list_documents(conn).map_err(HttpError::from_report))
+        .with_db(|conn| list_document_summaries(conn).map_err(HttpError::from_report))
         .await?;
     Ok(Json(docs))
 }

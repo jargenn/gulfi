@@ -1,456 +1,171 @@
 <script lang="ts">
-import { onDestroy, onMount, tick } from "svelte";
-import { writable } from "svelte/store";
+import { onDestroy } from "svelte";
 import HistoryFloating from "../lib/HistoryFloating.svelte";
+import RowDrawer from "../lib/RowDrawer.svelte";
 import Table from "../lib/Table.svelte";
-import type { SearchStrategy, ServerError, TableContent } from "../lib/types";
-import { inputPopUp, renderSearchError } from "../lib/utils";
-import { selectedDocument } from "../stores";
+import { activeDocumentStore, catalogModel } from "../lib/catalog/effects";
+import { indexModeLabel } from "../lib/catalog/state";
+import { createSearchRuntime } from "../lib/search/effects";
+import {
+	downloadWeightLabel,
+	PAGE_SIZE,
+	pageRows,
+	totalPages,
+} from "../lib/search/state";
+import type { SearchStrategy } from "../lib/types";
+import { renderSearchError } from "../lib/utils";
 
-const apiUrl = import.meta.env.VITE_API_URL;
+const { model, dispatch, destroy } = createSearchRuntime();
+onDestroy(destroy);
 
-let searchState = $state({
-	query: "",
-	strategy: "Fts" as SearchStrategy,
-	sexo: "U",
-	edad_min: 0,
-	edad_max: 100,
-	k: 1000,
-	peso_fts: 50,
-	peso_semantic: 50,
-	isLoading: false,
-	isStreaming: false,
-	error: null as ServerError | null,
-});
-
-const showOcultables = $derived(searchState.strategy !== "Fts");
-const showBalanceSlider = $derived(
-	searchState.strategy === "ReciprocalRankFusion",
+const showHybridControls = $derived(
+	$model.strategy === "ReciprocalRankFusion",
 );
-const sliderValue = $derived.by(() => searchState.peso_fts);
+const visibleRows = $derived(pageRows($model));
+const pageCount = $derived(totalPages($model));
+const downloadCount = $derived($model.selectedColumnData.length);
+const downloadWeight = $derived(downloadWeightLabel($model.selectedColumnData));
+const downloadDisabled = $derived(downloadCount === 0);
+const inspectedRow = $derived(
+	$model.inspectedRowIndex !== null
+		? ($model.rows[$model.inspectedRowIndex] ?? null)
+		: null,
+);
 
-const tableContent = writable<TableContent>({ msg: "", columns: [], rows: [] });
-let downloadState = $state({
-	data: [] as string[],
-	headers: [] as string[],
-	count: 0,
-	weight: "0 KB",
-	disabled: true,
-});
-
-let streamingResults = $state<string[][]>([]);
-let streamingColumns = $state<string[]>([]);
-let eventSource: EventSource | null = null;
-
-const shortcuts = [
-	{
-		key: "b",
-		ctrl: true,
-		action: () => document.getElementById("search-input")?.focus(),
-	},
-	{ key: "s", ctrl: true, shift: true, action: downloadCSV },
-	{ key: "f", ctrl: true, shift: true, action: saveFavorite },
-];
-
-onMount(() => {
-	loadUrlParams();
-	setupKeyboardShortcuts();
-});
-
-onDestroy(() => {
-	eventSource?.close();
-	shortcuts.forEach(({ key, ctrl, shift }) => {
-		document.removeEventListener("keydown", handleKeydown);
-	});
-});
-
-function loadUrlParams() {
-	const params = new URLSearchParams(window.location.search);
-	if (!params.toString()) return;
-
-	searchState = {
-		...searchState,
-		query: params.get("query") || "",
-		strategy: (params.get("strategy") as SearchStrategy) || "Fts",
-		sexo: params.get("sexo") || "U",
-		edad_min: Number(params.get("edad_min")) || 0,
-		edad_max: Number(params.get("edad_max")) || 100,
-		peso_fts: Number(params.get("peso_fts")) || 50,
-		peso_semantic: Number(params.get("peso_semantic")) || 50,
-		k: Number(params.get("neighbors")) || 1000,
-	};
-}
-
-function setupKeyboardShortcuts() {
-	document.addEventListener("keydown", handleKeydown, { capture: true });
-	document.addEventListener("select-query", handleQuerySelect);
-}
-
-function handleKeydown(event: KeyboardEvent) {
-	const shortcut = shortcuts.find(
-		(s) =>
-			s.key.toLowerCase() === event.key.toLowerCase() &&
-			!!s.ctrl === event.ctrlKey &&
-			!!s.shift === event.shiftKey,
-	);
-
-	if (shortcut) {
-		event.preventDefault();
-		event.stopImmediatePropagation();
-		shortcut.action();
-	}
-}
-
-function updateSliderValues(value: number) {
-	searchState.peso_fts = value;
-	searchState.peso_semantic = 100 - value;
-}
-
-async function handleSearch(event: SubmitEvent) {
+function handleSubmit(event: SubmitEvent) {
 	event.preventDefault();
-	searchState.isLoading = true;
-	searchState.error = null;
-
-	const formData = new FormData(event.target as HTMLFormElement);
-	const params = new URLSearchParams();
-
-	for (const [key, value] of formData) {
-		params.append(key, value.toString());
-	}
-
-	try {
-		const response = await fetch(`${apiUrl}/api/search?${params}`);
-
-		if (!response.ok) {
-			searchState.error = await response.json();
-			return;
-		}
-
-		const table: TableContent = await response.json();
-		tableContent.set(table);
-
-		await tick();
-		initializeTableFeatures();
-	} catch (err) {
-		searchState.error = {
-			err: "Error desconocido",
-			date: new Date().toISOString(),
-		};
-	} finally {
-		searchState.isLoading = false;
-	}
-}
-
-async function handleStreamingSearch(event: SubmitEvent) {
-	event.preventDefault();
-
-	if (eventSource) {
-		eventSource.close();
-		eventSource = null;
-	}
-
-	searchState.isStreaming = true;
-	searchState.error = null;
-	streamingResults = [];
-	streamingColumns = [];
-
-	const formData = new FormData(event.target as HTMLFormElement);
-	const params = new URLSearchParams();
-
-	for (const [key, value] of formData) {
-		params.append(key, value.toString());
-	}
-	params.append("batch_size", "10");
-
-	try {
-		const sseUrl = `${apiUrl}/api/search?${params}`;
-		eventSource = new EventSource(sseUrl);
-
-		eventSource.onopen = () => {
-			console.log("SSE connection opened");
-		};
-
-		eventSource.onmessage = (event) => {
-			try {
-				const message = JSON.parse(event.data);
-
-				if (message.type === "metadata") {
-					streamingColumns = message.columns;
-					tableContent.set({
-						msg: `Recibiendo resultados...`,
-						columns: streamingColumns,
-						rows: [],
-					});
-				} else if (message.type === "rows" && message.data) {
-					streamingResults = [...streamingResults, ...message.data];
-					tableContent.set({
-						msg: `Recibiendo resultados (${streamingResults.length})`,
-						columns: streamingColumns,
-						rows: streamingResults,
-					});
-				} else if (message.type === "complete") {
-					finishStreaming();
-				}
-			} catch (parseError) {
-				console.error("Error parsing SSE message:", parseError);
-			}
-		};
-
-		eventSource.onerror = (event) => {
-			console.error("SSE error:", event);
-
-			if (eventSource?.readyState === EventSource.CLOSED) {
-				console.log("SSE connection closed");
-				finishStreaming();
-			} else {
-				searchState.error = {
-					err: "Error en la conexión SSE",
-					date: new Date().toISOString(),
-				};
-				finishStreaming();
-			}
-		};
-	} catch (err) {
-		console.error("Error creating SSE connection:", err);
-		searchState.isStreaming = false;
-		searchState.error = {
-			err: "Error al conectar con el servidor",
-			date: new Date().toISOString(),
-		};
-	}
-}
-
-function finishStreaming() {
-	searchState.isStreaming = false;
-
-	if (eventSource) {
-		eventSource.close();
-		eventSource = null;
-	}
-
-	tableContent.set({
-		msg: `Found ${streamingResults.length} results`,
-		columns: streamingColumns,
-		rows: streamingResults,
-	});
-
-	tick().then(initializeTableFeatures);
-}
-
-function cancelStreaming() {
-	if (eventSource) {
-		eventSource.close();
-		eventSource = null;
-	}
-	searchState.isStreaming = false;
-}
-
-function initializeTableFeatures() {
-	initPagination();
-	setupColumnSelection();
-}
-
-function initPagination() {
-	const table = document.querySelector(".modern-table");
-	if (!table) return;
-
-	const itemsPerPage = 10;
-	let currentPage = 0;
-	const rows: Element[] = Array.from(table.querySelectorAll("tbody tr"));
-	const totalPages = Math.ceil(rows.length / itemsPerPage);
-
-	function showPage(page: number) {
-		const start = page * itemsPerPage;
-		const end = start + itemsPerPage;
-
-		rows.forEach((row, i) => {
-			row.style.display = i >= start && i < end ? "" : "none";
-		});
-
-		const pageInfo = document.querySelector(".page-info");
-		if (pageInfo) pageInfo.textContent = `Página ${page + 1} de ${totalPages}`;
-	}
-
-	const container = document.querySelector(".pagination");
-	if (!container) return;
-
-	const buttons = [
-		{ text: "<<", action: () => showPage((currentPage = 0)) },
-		{ text: "<", action: () => currentPage > 0 && showPage(--currentPage) },
-		{
-			text: ">",
-			action: () => currentPage < totalPages - 1 && showPage(++currentPage),
-		},
-		{ text: ">>", action: () => showPage((currentPage = totalPages - 1)) },
-	];
-
-	container.innerHTML = "";
-	buttons.forEach(({ text, action }, i) => {
-		const btn = document.createElement("button");
-		btn.textContent = text;
-		btn.onclick = (e) => {
-			e.preventDefault();
-			action();
-		};
-		container.appendChild(btn);
-
-		if (i === 1) {
-			const info = document.createElement("span");
-			info.className = "page-info";
-			container.appendChild(info);
-		}
-	});
-
-	showPage(0);
-}
-
-function setupColumnSelection() {
-	const headers = document.querySelectorAll("#table-content thead th");
-	const table = document.getElementById("table-content");
-	if (!table) return;
-
-	headers.forEach((header, index) => {
-		header.addEventListener("mousedown", () => {
-			const columnData = [
-				header.textContent?.trim() || "",
-				...Array.from(table.querySelectorAll("tbody tr")).map((row) => {
-					const cell = row.children[index] as HTMLElement;
-					return cell?.textContent?.trim().replace(/\n/g, "") || "";
-				}),
-			];
-
-			downloadState.headers = [header.textContent?.trim() || ""];
-			downloadState.data = columnData.slice(1);
-			downloadState.count = downloadState.data.length;
-			downloadState.weight = `${(new Blob([JSON.stringify(downloadState.data)]).size / 1024).toFixed(2)} KB`;
-			downloadState.disabled = false;
-		});
-	});
-}
-
-function resetDownload() {
-	downloadState = {
-		data: [],
-		headers: [],
-		count: 0,
-		weight: "0 KB",
-		disabled: true,
-	};
-}
-
-function downloadCSV() {
-	if (!downloadState.data.length) return;
-
-	const csv = downloadState.data.join("\n");
-	const blob = new Blob([csv], { type: "text/csv" });
-	const url = URL.createObjectURL(blob);
-
-	const a = document.createElement("a");
-	a.href = url;
-	a.download = `busqueda_${searchState.query.replace(/\s+/g, "_")}_${new Date().toLocaleDateString("es-AR").replace(/\//g, "")}.csv`;
-	a.click();
-
-	URL.revokeObjectURL(url);
-	resetDownload();
-}
-
-async function saveFavorite() {
-	if (!downloadState.data.length) return;
-
-	const name = await inputPopUp("Ingresa un nombre para guardarlo");
-	if (!name?.trim()) return;
-
-	const sanitizedName = name.replace(/[^a-zA-Z0-9_\-\s]/g, "");
-
-	try {
-		const response = await fetch(
-			`${apiUrl}/api/${$selectedDocument}/favorites`,
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					nombre: sanitizedName,
-					data: downloadState.data,
-					busquedas: [
-						{ query: searchState.query, strategy: searchState.strategy },
-					],
-				}),
-			},
-		);
-
-		if (!response.ok) throw new Error("Error al guardar");
-	} catch (err) {
-		console.error("Error:", err);
-	}
-}
-
-function handleQuerySelect(event: CustomEvent<{ query_trimmed: string }>) {
-	const input = document.getElementById("search-input") as HTMLInputElement;
-	if (input) {
-		input.value = event.detail.query_trimmed;
-		input.focus();
-	}
+	dispatch({ type: "SEARCH_SUBMITTED" });
 }
 </script>
 
 <main class="main-content">
-    <HistoryFloating />
-    
-    <div class="legend">
-        <div class="legend-title">Atajos</div>
-        {#each [
-            { key: "Ctrl+b", desc: "Buscar" },
-            { key: "Ctrl+h", desc: "Abrir History" },
-            { key: "Ctrl+Shift+s", desc: "Descargar CSV" },
-            { key: "Ctrl+Shift+f", desc: "Añadir a Favorites" }
-        ] as shortcut}
-            <div class="legend-item">
-                <span class="kbssample">{shortcut.key}</span>
-                <span class="legend-text">{shortcut.desc}</span>
-            </div>
-        {/each}
-    </div>
+    {#if !$catalogModel.isLoading && $catalogModel.documents.length === 0}
+        <section class="onboarding-card">
+            <h1>Todavía no hay datasets cargados</h1>
+            <p>
+                Cargá un archivo CSV, TSV, JSON o JSONL para indexarlo y empezar a buscar.
+            </p>
+            <a href="/ingest" class="btn search-button onboarding-cta">
+                Cargar primer dataset
+            </a>
+        </section>
+    {:else}
+    <HistoryFloating
+        onSelectQuery={(query) =>
+            dispatch({ type: "SELECT_HISTORY_QUERY", query })}
+    />
 
     <div class="form-container">
-        <form onsubmit={handleStreamingSearch}>
+        {#if $activeDocumentStore}
+            <div class="context-strip">
+                <div class="context-summary">
+                    <span>
+                        Buscando en <strong>{$activeDocumentStore.name}</strong>
+                    </span>
+                    <span class="dot">&middot;</span>
+                    <span>
+                        {$activeDocumentStore.row_count}
+                        {$activeDocumentStore.row_count === 1 ? "fila" : "filas"}
+                    </span>
+                    <span class="dot">&middot;</span>
+                    <span>{indexModeLabel($activeDocumentStore)}</span>
+                </div>
+                {#if $activeDocumentStore.fields.length > 0}
+                    <div class="field-chips" aria-label="Columnas disponibles para filtrar">
+                        <span class="chips-label">Columnas:</span>
+                        {#each $activeDocumentStore.fields as field (field.name)}
+                            <button
+                                type="button"
+                                class="field-chip"
+                                class:embedded={field.vec_input}
+                                title={`Insertar filtro ${field.name}:`}
+                                onclick={() =>
+                                    dispatch({
+                                        type: "INSERT_FILTER_CHIP",
+                                        field: field.name,
+                                    })}
+                            >
+                                {field.name}
+                            </button>
+                        {/each}
+                    </div>
+                {/if}
+            </div>
+        {/if}
+
+        <form onsubmit={handleSubmit}>
             <div class="config-options">
                 <div class="search-group">
                     <label for="strategy">Método de Búsqueda:</label>
-                    <select id="strategy" name="strategy" bind:value={searchState.strategy}>
+                    <select
+                        id="strategy"
+                        name="strategy"
+                        value={$model.strategy}
+                        onchange={(e) =>
+                            dispatch({
+                                type: "SET_STRATEGY",
+                                strategy: (e.currentTarget as HTMLSelectElement)
+                                    .value as SearchStrategy,
+                            })}
+                    >
                         <option value="Fts">Full Text Search</option>
-                        <option value="Semantic">Semántica</option>
-                        <option value="ReciprocalRankFusion">Reciprocal Rank Fusion</option>
+                        <option
+                            value="ReciprocalRankFusion"
+                            disabled={!$model.hasVectors}
+                        >
+                            Reciprocal Rank Fusion{!$model.hasVectors ? " (sin vectores)" : ""}
+                        </option>
                     </select>
+                    {#if !$model.hasVectors}
+                        <p class="strategy-hint">
+                            Indexá vectores en <a href="/ingest">Cargar</a> para habilitar búsqueda híbrida.
+                        </p>
+                    {/if}
                 </div>
 
-                 {#if showOcultables}
+                {#if showHybridControls}
                     <div class="search-group">
                         <label for="k">N° de Vecinos:</label>
-                        <input type="number" id="k" name="k" min="1" max="4096" bind:value={searchState.k} />
+                        <input
+                            type="number"
+                            id="k"
+                            name="k"
+                            min="1"
+                            max="4096"
+                            value={$model.k}
+                            oninput={(e) =>
+                                dispatch({
+                                    type: "SET_K",
+                                    k: Number(
+                                        (e.currentTarget as HTMLInputElement)
+                                            .value,
+                                    ),
+                                })}
+                        />
                     </div>
-                {:else}
-                    <input type="hidden" name="k" value={searchState.k} />
-                {/if}
 
-                {#if showBalanceSlider}
                     <div class="search-group">
                         <label for="balance">Pesos:</label>
-                        <input 
-                            type="range" 
-                            id="balance" 
-                            min="0" 
-                            max="100" 
-                            bind:value={searchState.peso_fts}
-                            oninput={(e) => updateSliderValues(+e.target.value)}
+                        <input
+                            type="range"
+                            id="balance"
+                            min="0"
+                            max="100"
+                            value={$model.pesoFts}
+                            oninput={(e) =>
+                                dispatch({
+                                    type: "SET_BALANCE",
+                                    pesoFts: Number(
+                                        (e.currentTarget as HTMLInputElement)
+                                            .value,
+                                    ),
+                                })}
                         />
-                        <p>FTS: {searchState.peso_fts} | Semantic: {searchState.peso_semantic}</p>
+                        <p>
+                            FTS: {$model.pesoFts} | Semantic: {$model.pesoSemantic}
+                        </p>
                     </div>
                 {/if}
-
-                <!-- Hidden fields -->
-                <input type="hidden" name="document" value={$selectedDocument} />
-                <input type="hidden" name="peso_fts" value={searchState.peso_fts} />
-                <input type="hidden" name="peso_semantic" value={searchState.peso_semantic} />
             </div>
 
             <div class="search-group search-bar full-width">
@@ -460,71 +175,306 @@ function handleQuerySelect(event: CustomEvent<{ query_trimmed: string }>) {
                     id="search-input"
                     name="query"
                     placeholder="Ingresa tu busqueda..."
-                    bind:value={searchState.query}
+                    value={$model.query}
+                    oninput={(e) =>
+                        dispatch({
+                            type: "SET_QUERY",
+                            query: (e.currentTarget as HTMLInputElement).value,
+                        })}
                     required
                 />
             </div>
 
-            {#if searchState.error}
+            {#if $model.error}
                 <div class="error-box">
-                    <p>{renderSearchError(searchState.error)}</p>
+                    <p>{renderSearchError($model.error)}</p>
                 </div>
             {/if}
 
             <div class="button-container">
-                {#if searchState.isStreaming}
-                    <button type="button" class="btn btn-cancel" onclick={cancelStreaming}>
-                        Cancelar ({streamingResults.length} resultados)
+                {#if $model.isStreaming}
+                    <button
+                        type="button"
+                        class="btn btn-cancel"
+                        onclick={() => dispatch({ type: "SEARCH_CANCELLED" })}
+                    >
+                        Cancelar ({$model.rows.length} resultados)
                     </button>
                 {:else}
-                    <button type="submit" class="btn search-button" disabled={searchState.isLoading}>
-                        {searchState.isLoading ? 'Buscando...' : 'Buscar'}
+                    <button type="submit" class="btn search-button">
+                        Buscar
                     </button>
                 {/if}
 
-                <button 
-                    type="button" 
-                    class="btn search-button" 
-                    disabled={downloadState.disabled}
-                    onclick={downloadCSV}
+                <button
+                    type="button"
+                    class="btn search-button"
+                    disabled={downloadDisabled}
+                    onclick={() => dispatch({ type: "DOWNLOAD_CSV_REQUESTED" })}
                 >
-                    Descargar {downloadState.count} elementos ({downloadState.weight})
+                    Descargar {downloadCount} elementos ({downloadWeight})
                 </button>
 
-                <button type="button" class="btn btn-icon" disabled={downloadState.disabled} onclick={resetDownload}>
-                    <!-- Reset icon SVG -->
+                <button
+                    type="button"
+                    class="btn btn-icon"
+                    aria-label="Limpiar selección"
+                    title="Limpiar selección"
+                    disabled={downloadDisabled}
+                    onclick={() => dispatch({ type: "RESET_DOWNLOAD" })}
+                >
+                    <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        width="18"
+                        height="18"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        ><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg
+                    >
                 </button>
 
-                <button type="button" class="btn btn-icon" disabled={downloadState.disabled} onclick={saveFavorite}>
-                    <!-- Star icon SVG -->
+                <button
+                    type="button"
+                    class="btn btn-icon"
+                    aria-label="Guardar como favorito"
+                    title="Guardar como favorito"
+                    disabled={downloadDisabled}
+                    onclick={() => dispatch({ type: "SAVE_FAVORITE_REQUESTED" })}
+                >
+                    <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        width="18"
+                        height="18"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        ><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg
+                    >
                 </button>
+
+                {#if $model.favoriteSaved}
+                    <span class="saved-badge">Guardado en favoritos</span>
+                {/if}
             </div>
+
+            {#if $model.favoritePromptOpen}
+                <div class="inline-favorite-bar">
+                    <input
+                        type="text"
+                        placeholder="Nombre para guardar en favoritos..."
+                        value={$model.favoriteNameDraft}
+                        oninput={(e) =>
+                            dispatch({
+                                type: "SET_FAVORITE_NAME",
+                                name: (e.currentTarget as HTMLInputElement).value,
+                            })}
+                        onkeydown={(e) => {
+                            if (e.key === "Enter") {
+                                e.preventDefault();
+                                dispatch({ type: "SAVE_FAVORITE_CONFIRMED" });
+                            } else if (e.key === "Escape") {
+                                dispatch({ type: "CANCEL_FAVORITE_PROMPT" });
+                            }
+                        }}
+                    />
+                    <button
+                        type="button"
+                        class="btn search-button"
+                        disabled={!$model.favoriteNameDraft.trim()}
+                        onclick={() => dispatch({ type: "SAVE_FAVORITE_CONFIRMED" })}
+                    >
+                        Guardar
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-secondary"
+                        onclick={() => dispatch({ type: "CANCEL_FAVORITE_PROMPT" })}
+                    >
+                        Cancelar
+                    </button>
+                </div>
+            {/if}
         </form>
     </div>
 
     <div>
-        <Table 
-        table={$tableContent} 
-        isLoading={searchState.isLoading}
-        isStreaming={searchState.isStreaming}
-        streamingCount={streamingResults.length}
+        {#if $model.hasSearched && !$model.isStreaming && !$model.error && $model.rows.length === 0}
+            <section class="empty-results-card">
+                <h2>Sin resultados para "{$model.query}"</h2>
+                <p>
+                    {#if $activeDocumentStore}
+                        No hubo coincidencias en <strong>{$activeDocumentStore.name}</strong>
+                        ({$activeDocumentStore.row_count}
+                        {$activeDocumentStore.row_count === 1 ? "fila" : "filas"})
+                    {:else}
+                        No hubo coincidencias para esta búsqueda
+                    {/if}
+                    {#if $model.elapsedMs !== null}
+                        &middot; {$model.elapsedMs} ms
+                    {/if}
+                </p>
+            </section>
+        {/if}
+
+        <Table
+            columns={$model.columns}
+            rows={visibleRows}
+            statusMessage={$model.statusMessage}
+            isStreaming={$model.isStreaming}
+            streamingCount={$model.rows.length}
+            page={$model.page}
+            totalPages={pageCount}
+            rowOffset={$model.page * PAGE_SIZE}
+            expandedCells={$model.expandedCells}
+            selectedHeader={$model.selectedHeader}
+            onPageChange={(page) => dispatch({ type: "SET_PAGE", page })}
+            onSelectColumn={(columnIndex) =>
+                dispatch({ type: "SELECT_COLUMN", columnIndex })}
+            onToggleCell={(key) => dispatch({ type: "TOGGLE_CELL", key })}
+            onInspectRow={(rowIndex) =>
+                dispatch({ type: "OPEN_ROW_DRAWER", rowIndex })}
         />
     </div>
+
+    {#if inspectedRow && $model.inspectedRowIndex !== null}
+        <RowDrawer
+            columns={$model.columns}
+            row={inspectedRow}
+            rowNumber={$model.inspectedRowIndex + 1}
+            onClose={() => dispatch({ type: "CLOSE_ROW_DRAWER" })}
+        />
+    {/if}
+    {/if}
 </main>
 
 <style>
-    .kbssample {
-        background-color: var(--my-dark-gray);
-        border: 1px solid #ddd;
-        border-radius: 5px;
-        color: white;
-        font-weight: bold;
-        padding: 2px 5px;
-        margin-right: 10px;
-        width: 100px;
-        min-width: 80px;
-        display: inline-block;
+    .onboarding-card {
+        max-width: 34rem;
+        margin: 4rem auto;
+        padding: 2.5rem 2rem;
+        background: white;
+        border: 1px solid #dfe3e8;
+        border-radius: var(--my-border-radius);
+        box-shadow: var(--my-shadow);
         text-align: center;
+    }
+
+    .onboarding-card h1 {
+        font-size: 1.5rem;
+        color: var(--my-dark-gray);
+        margin-bottom: 0.75rem;
+    }
+
+    .onboarding-card p {
+        color: var(--my-mid-gray);
+        font-size: 0.95rem;
+        line-height: 1.5;
+        margin-bottom: 1.5rem;
+    }
+
+    .onboarding-cta {
+        display: inline-flex;
+        align-items: center;
+        text-decoration: none;
+    }
+
+    .context-strip {
+        display: flex;
+        flex-direction: column;
+        gap: 0.6rem;
+        padding: 0.75rem 0.95rem;
+        margin-bottom: 1rem;
+        background: #f6f8fa;
+        border: 1px solid #e2e6eb;
+        border-radius: 8px;
+    }
+
+    .context-summary {
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+        flex-wrap: wrap;
+        font-size: 0.85rem;
+        color: var(--my-dark-gray);
+    }
+
+    .dot {
+        color: var(--my-mid-gray);
+    }
+
+    .field-chips {
+        display: flex;
+        align-items: center;
+        gap: 0.35rem;
+        flex-wrap: wrap;
+    }
+
+    .chips-label {
+        font-size: 0.78rem;
+        color: var(--my-mid-gray);
+        margin-right: 0.15rem;
+    }
+
+    .field-chip {
+        font-family: "Roboto Mono", monospace;
+        font-size: 0.75rem;
+        padding: 0.15rem 0.48rem;
+        border-radius: 999px;
+        border: 1px solid #d5dbe2;
+        background: white;
+        color: var(--my-dark-gray);
+        cursor: pointer;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .field-chip:hover {
+        border-color: var(--my-dark-green);
+        background: #e9f5ee;
+    }
+
+    .field-chip.embedded {
+        border-color: #a8d5ba;
+        background: #eef8f2;
+        color: var(--my-dark-green);
+    }
+
+    .strategy-hint {
+        margin-top: 0.35rem;
+        font-size: 0.78rem;
+        color: var(--my-mid-gray);
+    }
+
+    .strategy-hint a {
+        color: var(--my-dark-green);
+        font-weight: 600;
+    }
+
+    .empty-results-card {
+        max-width: 36rem;
+        margin: 2rem auto;
+        padding: 1.75rem 1.5rem;
+        background: white;
+        border: 1px solid #e2e6eb;
+        border-radius: var(--my-border-radius);
+        text-align: center;
+    }
+
+    .empty-results-card h2 {
+        font-size: 1.1rem;
+        color: var(--my-dark-gray);
+        margin-bottom: 0.4rem;
+    }
+
+    .empty-results-card p {
+        font-size: 0.88rem;
+        color: var(--my-mid-gray);
     }
 
     .form-container {
@@ -612,8 +562,46 @@ function handleQuerySelect(event: CustomEvent<{ query_trimmed: string }>) {
 
     .button-container {
         display: flex;
+        align-items: center;
         gap: 0.5rem;
         margin-top: 0.5rem;
+        flex-wrap: wrap;
+    }
+
+    .saved-badge {
+        font-size: 0.82rem;
+        font-weight: 600;
+        color: var(--my-dark-green);
+        background: #e2efe7;
+        padding: 0.3rem 0.65rem;
+        border-radius: 999px;
+    }
+
+    .inline-favorite-bar {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        margin-top: 0.75rem;
+        padding: 0.65rem 0.75rem;
+        background: #f6f8fa;
+        border: 1px solid #dfe3e8;
+        border-radius: 8px;
+        flex-wrap: wrap;
+    }
+
+    .inline-favorite-bar input {
+        flex: 1;
+        min-width: 14rem;
+    }
+
+    .btn-secondary {
+        background: white;
+        color: var(--my-dark-gray);
+        border: 1px solid #d0d5dd;
+    }
+
+    .btn-secondary:hover {
+        background: var(--my-light-gray);
     }
 
     .btn-cancel {
@@ -623,20 +611,5 @@ function handleQuerySelect(event: CustomEvent<{ query_trimmed: string }>) {
 
     .btn-cancel:hover {
         background-color: #c82333;
-    }
-
-    @keyframes pulse {
-        0% {
-            opacity: 1;
-            transform: scale(1);
-        }
-        50% {
-            opacity: 0.5;
-            transform: scale(1.2);
-        }
-        100% {
-            opacity: 1;
-            transform: scale(1);
-        }
     }
 </style>

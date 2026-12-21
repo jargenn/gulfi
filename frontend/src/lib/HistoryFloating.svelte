@@ -1,117 +1,65 @@
 <script lang="ts">
-import { onDestroy, onMount } from "svelte";
-import { selectedDocument } from "../stores";
+import { onDestroy } from "svelte";
+import { createFloatingHistoryRuntime } from "./history/effects";
 
-type HistoryResponse = {
-	id: number;
-	query: string;
-};
+let {
+	onSelectQuery,
+}: {
+	onSelectQuery?: (query: string) => void;
+} = $props();
 
-const apiUrl = import.meta.env.VITE_API_URL;
-
-let historyItems: HistoryResponse[] = $state([]);
-let visible = $state(false);
-
-async function fetchHistory() {
-	try {
-		const endpoint = `${apiUrl}/api/${$selectedDocument}/history`;
-		const response = await fetch(endpoint);
-
-		if (response.ok) {
-			historyItems = await response.json();
-		} else {
-			console.error("Failed to fetch history");
-		}
-	} catch (error) {
-		console.error("Error fetching history:", error);
-	}
-}
-
-async function deleteHistoryItem(id: number, queryText: string) {
-	try {
-		const delete_url = `${apiUrl}/api/${$selectedDocument}/history?query=${encodeURIComponent(queryText)}`;
-
-		const deleteResponse = await fetch(delete_url, {
-			method: "DELETE",
-		});
-
-		if (deleteResponse.ok) {
-			historyItems = historyItems.filter((item) => item.id !== id);
-		} else {
-			throw Error("Error al eliminar el elemento.");
-		}
-	} catch (error) {
-		console.error("Ha ocurrido un error al intentar eliminar el elemento.");
-	}
-}
-
-function handleKeydown(event) {
-	if (event.ctrlKey && event.key === "h") {
-		event.preventDefault();
-		visible = true;
-		fetchHistory();
-	}
-
-	if (event.key === "Escape" && visible) {
-		visible = false;
-	}
-}
-
-function handleItemClick(query: string) {
-	const query_trimmed = query.trim();
-	const event = new CustomEvent("select-query", {
-		detail: { query_trimmed },
-		bubbles: true,
-	});
-	document.dispatchEvent(event);
-
-	visible = false;
-}
-
-onMount(() => {
-	window.addEventListener("keydown", handleKeydown);
-});
-
-onDestroy(() => {
-	window.removeEventListener("keydown", handleKeydown);
-});
+const { model, dispatch, destroy } = createFloatingHistoryRuntime(
+	() => onSelectQuery,
+);
+onDestroy(destroy);
 </script>
 
-{#if visible}
+{#if $model.visible}
     <div
         class="history-overlay"
         role="button"
         tabindex="0"
-        onclick={() => (visible = false)}
-        onkeydown={(e) => e.key === "Enter" && (visible = false)}
+        onclick={() => dispatch({ type: "CLOSE" })}
+        onkeydown={(e) => e.key === "Enter" && dispatch({ type: "CLOSE" })}
         aria-label="Close overlay"
     >
-        <div class="history-window">
+        <div
+            class="history-window"
+            role="presentation"
+            onclick={(e) => e.stopPropagation()}
+        >
             <div class="history-header">
-                <h2 class="history-title">History de búsquedas</h2>
+                <h2 class="history-title">Historial de búsquedas</h2>
             </div>
             <div class="history-body">
-                {#if historyItems.length > 0}
+                {#if $model.items.length > 0}
                     <ul class="history-list">
-                        {#each historyItems as item (item.id)}
+                        {#each $model.items as item (item.id)}
                             <li class="history-item">
-                                <span
-                                    class="query-text"
-                                    onclick={() => handleItemClick(item.query)}
+                                <button
+                                    type="button"
+                                    class="query-text query-text-btn"
+                                    onclick={() =>
+                                        dispatch({
+                                            type: "SELECT_QUERY",
+                                            query: item.query,
+                                        })}
                                 >
                                     {item.query}
-                                </span>
+                                </button>
                                 <button
+                                    type="button"
                                     aria-label="borrar elemento"
                                     class="delete-btn"
                                     onclick={(e) => {
                                         e.stopPropagation();
-                                        deleteHistoryItem(
-                                            item.id,
-                                            item.query,
-                                        );
+                                        dispatch({
+                                            type: "DELETE_REQUESTED",
+                                            id: item.id,
+                                            query: item.query,
+                                        });
                                     }}
-                                    title="Eliminar de history"
+                                    title="Eliminar del historial"
                                 >
                                     <svg
                                         width="20"
@@ -133,7 +81,7 @@ onDestroy(() => {
                     </ul>
                 {:else}
                     <div class="empty-history">
-                        No hay búsquedas en el history
+                        No hay búsquedas en el historial
                     </div>
                 {/if}
             </div>
@@ -142,4 +90,13 @@ onDestroy(() => {
 {/if}
 
 <style>
+.query-text-btn {
+	background: none;
+	border: none;
+	text-align: left;
+	font: inherit;
+	color: inherit;
+	cursor: pointer;
+	padding: 0;
+}
 </style>

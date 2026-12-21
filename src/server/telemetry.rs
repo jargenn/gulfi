@@ -4,15 +4,13 @@ use color_eyre::owo_colors::OwoColorize;
 use tracing::Subscriber;
 use tracing_error::ErrorLayer;
 use tracing_log::LogTracer;
-use tracing_subscriber::{
-    EnvFilter, Layer, Registry, fmt::format::FmtSpan, layer::SubscriberExt,
-};
+use tracing_subscriber::{EnvFilter, Layer, Registry, fmt::format::FmtSpan, layer::SubscriberExt};
 
 pub fn get_subscriber(env_filter: String) -> impl Subscriber + Send + Sync {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(env_filter));
 
     let console_layer = tracing_subscriber::fmt::layer()
-        .pretty()
+        // .pretty()
         .with_ansi(true)
         .with_timer(GulfiTimer::new())
         .with_span_events(FmtSpan::NONE)
