@@ -12,7 +12,7 @@ import { formatBytes, indexModeLabel } from "../lib/catalog/state";
 import { createSearchRuntime } from "../lib/search/effects";
 import {
 	buildExportSelection,
-	PAGE_SIZE,
+	PAGE_SIZE_OPTIONS,
 	pageRows,
 	totalPages,
 } from "../lib/search/state";
@@ -28,14 +28,13 @@ const visibleRows = $derived(pageRows($model));
 const pageCount = $derived(totalPages($model));
 const exportSelection = $derived(buildExportSelection($model));
 const downloadDisabled = $derived(exportSelection.rowIndices.length === 0);
-const downloadSummary = $derived.by(() => {
-	if (downloadDisabled) return "Descargar CSV";
+const exportBadge = $derived.by(() => {
+	if (downloadDisabled) return "";
 	const colPart =
 		$model.selectedColumns.length > 0
-			? `${exportSelection.colIndices.length} col`
-			: "todas las col";
-	const rowPart = `${exportSelection.rowIndices.length} ${exportSelection.rowIndices.length === 1 ? "fila" : "filas"}`;
-	return `Descargar CSV (${colPart} · ${rowPart} · ${exportSelection.weightLabel})`;
+			? `${exportSelection.colIndices.length}c`
+			: "todas";
+	return `${exportSelection.rowIndices.length}f · ${colPart} · ${exportSelection.weightLabel}`;
 });
 const inspectedRow = $derived(
 	$model.inspectedRowIndex !== null
@@ -49,661 +48,852 @@ function handleSubmit(event: SubmitEvent) {
 }
 </script>
 
-<main class="main-content">
-    {#if !$catalogModel.isLoading && $catalogModel.documents.length === 0}
-        <section class="onboarding-card">
-            <h1>Todavía no hay datasets cargados</h1>
-            <p>
-                Cargá un archivo CSV, TSV, JSON o JSONL para indexarlo y empezar a buscar.
-            </p>
-            <a href="/ingest" class="btn search-button onboarding-cta">
-                Cargar primer dataset
-            </a>
-        </section>
-    {:else}
-    <HistoryFloating
-        onSelectQuery={(query) =>
-            dispatch({ type: "SELECT_HISTORY_QUERY", query })}
-    />
+<main class="search-workspace">
+	{#if !$catalogModel.isLoading && $catalogModel.documents.length === 0}
+		<div class="onboarding-wrap">
+			<section class="onboarding-card">
+				<h1>Todavía no hay datasets cargados</h1>
+				<p>
+					Cargá un archivo CSV, TSV, JSON o JSONL para indexarlo y empezar a buscar.
+				</p>
+				<a href="/ingest" class="btn search-button onboarding-cta">
+					Cargar primer dataset
+				</a>
+			</section>
+		</div>
+	{:else if !$catalogModel.isLoading && !$activeDocumentStore}
+		<div class="onboarding-wrap">
+			<section class="onboarding-card">
+				<h1>Todas las pestañas están cerradas</h1>
+				<p>
+					Elegí un dataset para volver a abrirlo o cargá uno nuevo.
+				</p>
+				<div class="reopen-list">
+					{#each $catalogModel.documents as doc (doc.name)}
+						<button
+							type="button"
+							class="btn btn-outline btn-sm"
+							onclick={() => selectDocument(doc.name)}
+						>
+							{doc.name}
+						</button>
+					{/each}
+				</div>
+			</section>
+		</div>
+	{:else}
+		<HistoryFloating
+			onSelectQuery={(query) =>
+				dispatch({ type: "SELECT_HISTORY_QUERY", query })}
+		/>
 
-    <div class="form-container">
-        {#if $activeDocumentStore}
-            <div class="context-strip">
-                <div class="context-summary">
-                    <label class="inline-doc-picker" for="search-dataset-select">
-                        <span>Dataset:</span>
-                        <select
-                            id="search-dataset-select"
-                            value={$catalogModel.activeName ?? ""}
-                            onchange={(e) =>
-                                selectDocument(
-                                    (e.currentTarget as HTMLSelectElement).value || null,
-                                )}
-                        >
-                            {#each $catalogModel.documents as doc (doc.name)}
-                                <option value={doc.name}>{doc.name}</option>
-                            {/each}
-                        </select>
-                    </label>
-                    <span class="dot">&middot;</span>
-                    <span>
-                        {$activeDocumentStore.row_count}
-                        {$activeDocumentStore.row_count === 1 ? "fila" : "filas"}
-                    </span>
-                    <span class="dot">&middot;</span>
-                    <span>{formatBytes($activeDocumentStore.size_bytes)}</span>
-                    <span class="dot">&middot;</span>
-                    <span
-                        class="mode-badge"
-                        class:hybrid={$activeDocumentStore.vec_count > 0}
-                    >
-                        {indexModeLabel($activeDocumentStore)}
-                    </span>
-                    {#if $activeDocumentStore.vec_count > 0}
-                        <span class="dot">&middot;</span>
-                        <span
-                            class="model-badge"
-                            title="Modelo de embeddings usado en este dataset"
-                        >
-                            {$activeDocumentStore.embedding_model}
-                        </span>
-                    {/if}
-                </div>
-                {#if $activeDocumentStore.fields.length > 0}
-                    <div class="field-chips" aria-label="Columnas disponibles para filtrar">
-                        <span class="chips-label">Columnas:</span>
-                        {#each $activeDocumentStore.fields as field (field.name)}
-                            <button
-                                type="button"
-                                class="field-chip"
-                                class:embedded={field.vec_input}
-                                title={`Insertar filtro ${field.name}:`}
-                                onclick={() =>
-                                    dispatch({
-                                        type: "INSERT_FILTER_CHIP",
-                                        field: field.name,
-                                    })}
-                            >
-                                {field.name}
-                            </button>
-                        {/each}
-                    </div>
-                {/if}
-            </div>
-        {/if}
+		<header class="workspace-header">
+			<div class="header-left">
+				{#if $activeDocumentStore}
+					<h1 class="dataset-title">{$activeDocumentStore.name}</h1>
+					<div class="dataset-meta">
+						<span>
+							{$activeDocumentStore.row_count.toLocaleString("es-AR")}
+							{$activeDocumentStore.row_count === 1 ? "fila" : "filas"}
+						</span>
+						<span class="meta-dot" aria-hidden="true">&middot;</span>
+						<span>{formatBytes($activeDocumentStore.size_bytes)}</span>
+						<span class="meta-dot" aria-hidden="true">&middot;</span>
+						<span
+							class="mode-pill"
+							class:hybrid={$activeDocumentStore.vec_count > 0}
+						>
+							{indexModeLabel($activeDocumentStore)}
+						</span>
+						{#if $activeDocumentStore.vec_count > 0}
+							<span
+								class="model-pill"
+								title="Modelo de embeddings usado en este dataset"
+							>
+								{$activeDocumentStore.embedding_model}
+							</span>
+						{/if}
+					</div>
+				{/if}
+			</div>
 
-        <form onsubmit={handleSubmit}>
-            <div class="config-options">
-                {#if $model.hasVectors}
-                    <div class="search-group">
-                        <label for="strategy">Método de Búsqueda:</label>
-                        <select
-                            id="strategy"
-                            name="strategy"
-                            value={$model.strategy}
-                            onchange={(e) =>
-                                dispatch({
-                                    type: "SET_STRATEGY",
-                                    strategy: (e.currentTarget as HTMLSelectElement)
-                                        .value as SearchStrategy,
-                                })}
-                        >
-                            <option value="Fts">Full Text Search (solo texto)</option>
-                            <option value="ReciprocalRankFusion">Híbrida (FTS + Vectores)</option>
-                        </select>
-                    </div>
+			<div class="header-actions">
+				{#if $model.favoriteSaved}
+					<span class="saved-badge">Guardado en favoritos</span>
+				{/if}
 
-                    {#if showHybridControls}
-                        <div class="search-group">
-                            <label for="k">N° de Vecinos:</label>
-                            <input
-                                type="number"
-                                id="k"
-                                name="k"
-                                min="1"
-                                max="4096"
-                                value={$model.k}
-                                oninput={(e) =>
-                                    dispatch({
-                                        type: "SET_K",
-                                        k: Number(
-                                            (e.currentTarget as HTMLInputElement)
-                                                .value,
-                                        ),
-                                    })}
-                            />
-                        </div>
+				<button
+					type="button"
+					class="btn btn-outline btn-sm"
+					disabled={downloadDisabled}
+					title={downloadDisabled
+						? "Seleccioná filas o columnas para exportar"
+						: `Descargar CSV (${exportBadge})`}
+					onclick={() => dispatch({ type: "DOWNLOAD_CSV_REQUESTED" })}
+				>
+					<svg
+						xmlns="http://www.w3.org/2000/svg"
+						width="14"
+						height="14"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+						<polyline points="7 10 12 15 17 10" />
+						<line x1="12" x2="12" y1="15" y2="3" />
+					</svg>
+					<span>Exportar CSV</span>
+					{#if exportBadge}
+						<span class="export-meta">{exportBadge}</span>
+					{/if}
+				</button>
 
-                        <div class="search-group">
-                            <label for="balance">Pesos:</label>
-                            <input
-                                type="range"
-                                id="balance"
-                                min="0"
-                                max="100"
-                                value={$model.pesoFts}
-                                oninput={(e) =>
-                                    dispatch({
-                                        type: "SET_BALANCE",
-                                        pesoFts: Number(
-                                            (e.currentTarget as HTMLInputElement)
-                                                .value,
-                                        ),
-                                    })}
-                            />
-                            <p>
-                                FTS: {$model.pesoFts} | Semantic: {$model.pesoSemantic}
-                            </p>
-                        </div>
-                    {/if}
-                {/if}
+				<button
+					type="button"
+					class="btn btn-icon"
+					aria-label="Guardar como favorito"
+					title="Guardar como favorito"
+					disabled={downloadDisabled}
+					onclick={() => dispatch({ type: "SAVE_FAVORITE_REQUESTED" })}
+				>
+					<svg
+						xmlns="http://www.w3.org/2000/svg"
+						width="15"
+						height="15"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<path
+							d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"
+						/>
+					</svg>
+				</button>
 
-                <div class="search-group">
-                    <label for="limit">Límite de resultados:</label>
-                    <input
-                        type="number"
-                        id="limit"
-                        name="limit"
-                        min="1"
-                        placeholder="1000"
-                        value={$model.limit ?? ""}
-                        oninput={(e) => {
-                            const raw = (e.currentTarget as HTMLInputElement).value.trim();
-                            dispatch({
-                                type: "SET_LIMIT",
-                                limit: raw === "" ? null : Number(raw),
-                            });
-                        }}
-                    />
-                </div>
-            </div>
+				<button
+					type="button"
+					class="btn btn-icon"
+					aria-label="Limpiar selección"
+					title="Limpiar selección"
+					disabled={downloadDisabled}
+					onclick={() => dispatch({ type: "RESET_DOWNLOAD" })}
+				>
+					<svg
+						xmlns="http://www.w3.org/2000/svg"
+						width="15"
+						height="15"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+						<path d="M3 3v5h5" />
+					</svg>
+				</button>
+			</div>
+		</header>
 
-            <div class="search-group search-bar full-width">
-                <label for="search-input">Búsqueda:</label>
-                <input
-                    type="text"
-                    id="search-input"
-                    name="query"
-                    placeholder="Ingresa tu busqueda..."
-                    value={$model.query}
-                    oninput={(e) =>
-                        dispatch({
-                            type: "SET_QUERY",
-                            query: (e.currentTarget as HTMLInputElement).value,
-                        })}
-                    required
-                />
-            </div>
+		<form class="toolbar" onsubmit={handleSubmit}>
+			<div class="toolbar-row">
+				<div class="search-field-wrap">
+					<svg
+						class="search-field-icon"
+						xmlns="http://www.w3.org/2000/svg"
+						width="15"
+						height="15"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<circle cx="11" cy="11" r="8" />
+						<path d="m21 21-4.3-4.3" />
+					</svg>
+					<input
+						type="text"
+						id="search-input"
+						name="query"
+						class="toolbar-search-input"
+						placeholder={$activeDocumentStore
+							? `Buscar en ${$activeDocumentStore.name}... (Ctrl+B)`
+							: "Ingresá tu búsqueda..."}
+						value={$model.query}
+						oninput={(e) =>
+							dispatch({
+								type: "SET_QUERY",
+								query: (e.currentTarget as HTMLInputElement).value,
+							})}
+						required
+					/>
+					{#if $model.isLoading}
+						<button
+							type="button"
+							class="btn btn-cancel btn-xs"
+							onclick={() => dispatch({ type: "SEARCH_CANCELLED" })}
+						>
+							Cancelar
+						</button>
+					{:else}
+						<button type="submit" class="btn search-button btn-xs">
+							Buscar
+						</button>
+					{/if}
+				</div>
 
-            {#if $model.error}
-                <div class="error-box">
-                    <p>{$model.error}</p>
-                </div>
-            {/if}
+				<div class="filter-pills">
+					{#if $model.hasVectors}
+						<label class="pill-control" for="strategy">
+							<span class="pill-label">Método</span>
+							<select
+								id="strategy"
+								name="strategy"
+								value={$model.strategy}
+								onchange={(e) =>
+									dispatch({
+										type: "SET_STRATEGY",
+										strategy: (e.currentTarget as HTMLSelectElement)
+											.value as SearchStrategy,
+									})}
+							>
+								<option value="Fts">FTS</option>
+								<option value="ReciprocalRankFusion">Híbrida</option>
+							</select>
+						</label>
 
-            <div class="button-container">
-                {#if $model.isLoading}
-                    <button
-                        type="button"
-                        class="btn btn-cancel"
-                        onclick={() => dispatch({ type: "SEARCH_CANCELLED" })}
-                    >
-                        Cancelar
-                    </button>
-                {:else}
-                    <button type="submit" class="btn search-button">
-                        Buscar
-                    </button>
-                {/if}
+						{#if showHybridControls}
+							<label class="pill-control" for="k">
+								<span class="pill-label">Vecinos</span>
+								<input
+									type="number"
+									id="k"
+									name="k"
+									class="pill-num"
+									min="1"
+									max="4096"
+									value={$model.k}
+									oninput={(e) =>
+										dispatch({
+											type: "SET_K",
+											k: Number(
+												(e.currentTarget as HTMLInputElement).value,
+											),
+										})}
+								/>
+							</label>
 
-                <button
-                    type="button"
-                    class="btn search-button"
-                    disabled={downloadDisabled}
-                    onclick={() => dispatch({ type: "DOWNLOAD_CSV_REQUESTED" })}
-                >
-                    {downloadSummary}
-                </button>
+							<label
+								class="pill-control pill-slider"
+								for="balance"
+								title={`FTS: ${$model.pesoFts}% | Semántica: ${$model.pesoSemantic}%`}
+							>
+								<span class="pill-label">
+									FTS {$model.pesoFts} / Sem {$model.pesoSemantic}
+								</span>
+								<input
+									type="range"
+									id="balance"
+									min="0"
+									max="100"
+									value={$model.pesoFts}
+									oninput={(e) =>
+										dispatch({
+											type: "SET_BALANCE",
+											pesoFts: Number(
+												(e.currentTarget as HTMLInputElement).value,
+											),
+										})}
+								/>
+							</label>
+						{/if}
+					{/if}
 
-                <button
-                    type="button"
-                    class="btn btn-icon"
-                    aria-label="Limpiar selección"
-                    title="Limpiar selección"
-                    disabled={downloadDisabled}
-                    onclick={() => dispatch({ type: "RESET_DOWNLOAD" })}
-                >
-                    <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        width="18"
-                        height="18"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        ><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg
-                    >
-                </button>
+					<label class="pill-control" for="limit">
+						<span class="pill-label">Límite</span>
+						<input
+							type="number"
+							id="limit"
+							name="limit"
+							class="pill-num"
+							min="1"
+							placeholder="1000"
+							value={$model.limit ?? ""}
+							oninput={(e) => {
+								const raw = (e.currentTarget as HTMLInputElement).value.trim();
+								dispatch({
+									type: "SET_LIMIT",
+									limit: raw === "" ? null : Number(raw),
+								});
+							}}
+						/>
+					</label>
+				</div>
+			</div>
 
-                <button
-                    type="button"
-                    class="btn btn-icon"
-                    aria-label="Guardar como favorito"
-                    title="Guardar como favorito"
-                    disabled={downloadDisabled}
-                    onclick={() => dispatch({ type: "SAVE_FAVORITE_REQUESTED" })}
-                >
-                    <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        width="18"
-                        height="18"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        ><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg
-                    >
-                </button>
+			{#if $activeDocumentStore && $activeDocumentStore.fields.length > 0}
+				<div class="field-chips-bar" aria-label="Columnas disponibles para filtrar">
+					<span class="chips-label">Columnas:</span>
+					<div class="field-chips-scroll">
+						{#each $activeDocumentStore.fields as field (field.name)}
+							<button
+								type="button"
+								class="field-chip"
+								class:embedded={field.vec_input}
+								title={`Insertar filtro ${field.name}:`}
+								onclick={() =>
+									dispatch({
+										type: "INSERT_FILTER_CHIP",
+										field: field.name,
+									})}
+							>
+								{field.name}
+							</button>
+						{/each}
+					</div>
+				</div>
+			{/if}
 
-                {#if $model.favoriteSaved}
-                    <span class="saved-badge">Guardado en favoritos</span>
-                {/if}
-            </div>
+			{#if $model.error}
+				<div class="error-strip" role="alert">
+					<span>{$model.error}</span>
+				</div>
+			{/if}
 
-            {#if $model.favoritePromptOpen}
-                <div class="inline-favorite-bar">
-                    <input
-                        type="text"
-                        placeholder="Nombre para guardar en favoritos..."
-                        value={$model.favoriteNameDraft}
-                        oninput={(e) =>
-                            dispatch({
-                                type: "SET_FAVORITE_NAME",
-                                name: (e.currentTarget as HTMLInputElement).value,
-                            })}
-                        onkeydown={(e) => {
-                            if (e.key === "Enter") {
-                                e.preventDefault();
-                                dispatch({ type: "SAVE_FAVORITE_CONFIRMED" });
-                            } else if (e.key === "Escape") {
-                                dispatch({ type: "CANCEL_FAVORITE_PROMPT" });
-                            }
-                        }}
-                    />
-                    <button
-                        type="button"
-                        class="btn search-button"
-                        disabled={!$model.favoriteNameDraft.trim()}
-                        onclick={() => dispatch({ type: "SAVE_FAVORITE_CONFIRMED" })}
-                    >
-                        Guardar
-                    </button>
-                    <button
-                        type="button"
-                        class="btn btn-secondary"
-                        onclick={() => dispatch({ type: "CANCEL_FAVORITE_PROMPT" })}
-                    >
-                        Cancelar
-                    </button>
-                </div>
-            {/if}
-        </form>
-    </div>
+			{#if $model.favoritePromptOpen}
+				<div class="inline-favorite-bar">
+					<input
+						type="text"
+						placeholder="Nombre para guardar en favoritos..."
+						value={$model.favoriteNameDraft}
+						oninput={(e) =>
+							dispatch({
+								type: "SET_FAVORITE_NAME",
+								name: (e.currentTarget as HTMLInputElement).value,
+							})}
+						onkeydown={(e) => {
+							if (e.key === "Enter") {
+								e.preventDefault();
+								dispatch({ type: "SAVE_FAVORITE_CONFIRMED" });
+							} else if (e.key === "Escape") {
+								dispatch({ type: "CANCEL_FAVORITE_PROMPT" });
+							}
+						}}
+					/>
+					<button
+						type="button"
+						class="btn search-button btn-xs"
+						disabled={!$model.favoriteNameDraft.trim()}
+						onclick={() => dispatch({ type: "SAVE_FAVORITE_CONFIRMED" })}
+					>
+						Guardar
+					</button>
+					<button
+						type="button"
+						class="btn btn-outline btn-xs"
+						onclick={() => dispatch({ type: "CANCEL_FAVORITE_PROMPT" })}
+					>
+						Cancelar
+					</button>
+				</div>
+			{/if}
+		</form>
 
-    <div>
-        {#if $model.hasSearched && !$model.isLoading && !$model.error && $model.rows.length === 0}
-            <section class="empty-results-card">
-                <h2>Sin resultados para "{$model.query}"</h2>
-                <p>
-                    {#if $activeDocumentStore}
-                        No hubo coincidencias en <strong>{$activeDocumentStore.name}</strong>
-                        ({$activeDocumentStore.row_count}
-                        {$activeDocumentStore.row_count === 1 ? "fila" : "filas"})
-                    {:else}
-                        No hubo coincidencias para esta búsqueda
-                    {/if}
-                    {#if $model.elapsedMs !== null}
-                        &middot; {$model.elapsedMs} ms
-                    {/if}
-                </p>
-            </section>
-        {/if}
+		<section class="table-stage">
+			{#if $model.hasSearched && !$model.isLoading && !$model.error && $model.rows.length === 0}
+				<div class="stage-empty">
+					<h2>Sin resultados para "{$model.query}"</h2>
+					<p>
+						{#if $activeDocumentStore}
+							No hubo coincidencias en <strong>{$activeDocumentStore.name}</strong>
+							({$activeDocumentStore.row_count}
+							{$activeDocumentStore.row_count === 1 ? "fila" : "filas"})
+						{:else}
+							No hubo coincidencias para esta búsqueda
+						{/if}
+						{#if $model.elapsedMs !== null}
+							&middot; {$model.elapsedMs} ms
+						{/if}
+					</p>
+				</div>
+			{:else if !$model.hasSearched && !$model.isLoading && $model.columns.length === 0}
+				<div class="stage-empty">
+					<p class="stage-hint">
+						Escribí una búsqueda arriba o hacé clic en una columna para filtrar
+						{#if $activeDocumentStore}
+							en <strong>{$activeDocumentStore.name}</strong>
+						{/if}.
+					</p>
+				</div>
+			{:else}
+				<Table
+					columns={$model.columns}
+					columnOrder={$model.columnOrder}
+					rows={visibleRows}
+					totalRows={$model.rows.length}
+					statusMessage={$model.statusMessage}
+					isLoading={$model.isLoading}
+					page={$model.page}
+					pageSize={$model.pageSize}
+					pageSizeOptions={PAGE_SIZE_OPTIONS}
+					totalPages={pageCount}
+					rowOffset={$model.page * $model.pageSize}
+					expandedCells={$model.expandedCells}
+					hiddenColumnIndices={$model.hiddenColumnIndices}
+					selectedColumns={$model.selectedColumns}
+					selectedRows={$model.selectedRows}
+					onPageChange={(page) => dispatch({ type: "SET_PAGE", page })}
+					onPageSizeChange={(pageSize) =>
+						dispatch({ type: "SET_PAGE_SIZE", pageSize })}
+					onToggleColumn={(columnIndex) =>
+						dispatch({ type: "TOGGLE_COLUMN", columnIndex })}
+					onToggleColumnVisibility={(columnIndex) =>
+						dispatch({ type: "TOGGLE_COLUMN_VISIBILITY", columnIndex })}
+					onReorderColumn={(fromColIndex, toColIndex) =>
+						dispatch({ type: "REORDER_COLUMN", fromColIndex, toColIndex })}
+					onResetColumnOrder={() => dispatch({ type: "RESET_COLUMN_ORDER" })}
+					onToggleRow={(rowIndex, shiftKey) =>
+						dispatch({ type: "TOGGLE_ROW", rowIndex, shiftKey })}
+					onTogglePageRows={() => dispatch({ type: "TOGGLE_PAGE_ROWS" })}
+					onToggleCell={(key) => dispatch({ type: "TOGGLE_CELL", key })}
+					onInspectRow={(rowIndex) =>
+						dispatch({ type: "OPEN_ROW_DRAWER", rowIndex })}
+				/>
+			{/if}
+		</section>
 
-        <Table
-            columns={$model.columns}
-            columnOrder={$model.columnOrder}
-            rows={visibleRows}
-            statusMessage={$model.statusMessage}
-            isLoading={$model.isLoading}
-            page={$model.page}
-            totalPages={pageCount}
-            rowOffset={$model.page * PAGE_SIZE}
-            expandedCells={$model.expandedCells}
-            hiddenColumnIndices={$model.hiddenColumnIndices}
-            selectedColumns={$model.selectedColumns}
-            selectedRows={$model.selectedRows}
-            onPageChange={(page) => dispatch({ type: "SET_PAGE", page })}
-            onToggleColumn={(columnIndex) =>
-                dispatch({ type: "TOGGLE_COLUMN", columnIndex })}
-            onToggleColumnVisibility={(columnIndex) =>
-                dispatch({ type: "TOGGLE_COLUMN_VISIBILITY", columnIndex })}
-            onReorderColumn={(fromColIndex, toColIndex) =>
-                dispatch({ type: "REORDER_COLUMN", fromColIndex, toColIndex })}
-            onResetColumnOrder={() => dispatch({ type: "RESET_COLUMN_ORDER" })}
-            onToggleRow={(rowIndex, shiftKey) =>
-                dispatch({ type: "TOGGLE_ROW", rowIndex, shiftKey })}
-            onTogglePageRows={() => dispatch({ type: "TOGGLE_PAGE_ROWS" })}
-            onToggleCell={(key) => dispatch({ type: "TOGGLE_CELL", key })}
-            onInspectRow={(rowIndex) =>
-                dispatch({ type: "OPEN_ROW_DRAWER", rowIndex })}
-        />
-    </div>
-
-    {#if inspectedRow && $model.inspectedRowIndex !== null}
-        <RowDrawer
-            columns={$model.columns}
-            row={inspectedRow}
-            rowNumber={$model.inspectedRowIndex + 1}
-            onClose={() => dispatch({ type: "CLOSE_ROW_DRAWER" })}
-        />
-    {/if}
-    {/if}
+		{#if inspectedRow && $model.inspectedRowIndex !== null}
+			<RowDrawer
+				columns={$model.columns}
+				row={inspectedRow}
+				rowNumber={$model.inspectedRowIndex + 1}
+				onClose={() => dispatch({ type: "CLOSE_ROW_DRAWER" })}
+			/>
+		{/if}
+	{/if}
 </main>
 
 <style>
-    .onboarding-card {
-        max-width: 34rem;
-        margin: 4rem auto;
-        padding: 2.5rem 2rem;
-        background: white;
-        border: 1px solid #dfe3e8;
-        border-radius: var(--my-border-radius);
-        box-shadow: var(--my-shadow);
-        text-align: center;
-    }
+.search-workspace {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+	width: 100%;
+	background: var(--surface-canvas);
+	overflow: hidden;
+}
 
-    .onboarding-card h1 {
-        font-size: 1.5rem;
-        color: var(--my-dark-gray);
-        margin-bottom: 0.75rem;
-    }
+.onboarding-wrap {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 2rem;
+}
 
-    .onboarding-card p {
-        color: var(--my-mid-gray);
-        font-size: 0.95rem;
-        line-height: 1.5;
-        margin-bottom: 1.5rem;
-    }
+.onboarding-card {
+	max-width: 30rem;
+	padding: 2.25rem 2rem;
+	background: var(--surface-canvas);
+	border: 1px solid var(--border-subtle);
+	border-radius: 10px;
+	box-shadow: var(--my-shadow);
+	text-align: center;
+}
 
-    .onboarding-cta {
-        display: inline-flex;
-        align-items: center;
-        text-decoration: none;
-    }
+.onboarding-card h1 {
+	font-size: 1.25rem;
+	color: var(--text-primary);
+	margin-bottom: 0.6rem;
+}
 
-    .context-strip {
-        display: flex;
-        flex-direction: column;
-        gap: 0.6rem;
-        padding: 0.75rem 0.95rem;
-        margin-bottom: 1rem;
-        background: #f6f8fa;
-        border: 1px solid #e2e6eb;
-        border-radius: 8px;
-    }
+.onboarding-card p {
+	color: var(--text-muted);
+	font-size: 0.9rem;
+	line-height: 1.5;
+	margin-bottom: 1.25rem;
+}
 
-    .context-summary {
-        display: flex;
-        align-items: center;
-        gap: 0.55rem;
-        flex-wrap: wrap;
-        font-size: 0.85rem;
-        color: var(--my-dark-gray);
-    }
+.onboarding-cta {
+	display: inline-flex;
+	align-items: center;
+	text-decoration: none;
+}
 
-    .inline-doc-picker {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.45rem;
-        margin: 0;
-        font-weight: 600;
-        color: var(--my-dark-gray);
-    }
+.reopen-list {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 0.5rem;
+}
 
-    .inline-doc-picker select {
-        width: auto;
-        min-width: 11rem;
-        padding: 0.3rem 0.6rem;
-        font-size: 0.85rem;
-        font-weight: 600;
-        background: white;
-        border: 1px solid #cbd2d9;
-        border-radius: 6px;
-        color: var(--my-dark-gray);
-    }
+/* Top sub-header */
+.workspace-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.85rem;
+	padding: 0.65rem 1.15rem;
+	border-bottom: 1px solid var(--border-hairline);
+	background: var(--surface-canvas);
+	flex-shrink: 0;
+	flex-wrap: wrap;
+}
 
-    .mode-badge {
-        font-size: 0.75rem;
-        font-weight: 600;
-        padding: 0.16rem 0.55rem;
-        border-radius: 999px;
-        background: #e9edf2;
-        color: var(--my-dark-gray);
-    }
+.header-left {
+	display: flex;
+	align-items: center;
+	gap: 0.85rem;
+	min-width: 0;
+	flex-wrap: wrap;
+}
 
-    .mode-badge.hybrid {
-        background: #e2efe7;
-        color: var(--my-dark-green);
-    }
+.dataset-title {
+	font-size: 1.14rem;
+	font-weight: 700;
+	color: var(--text-primary);
+	letter-spacing: -0.01em;
+}
 
-    .model-badge {
-        font-family: var(--font-mono);
-        font-size: 0.74rem;
-        padding: 0.14rem 0.5rem;
-        border-radius: 999px;
-        background: #eef2f6;
-        color: var(--my-dark-gray);
-        border: 1px solid #d8dee6;
-    }
+.dataset-meta {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.45rem;
+	font-size: 0.88rem;
+	color: var(--text-muted);
+	font-variant-numeric: tabular-nums;
+	flex-wrap: wrap;
+}
 
-    .dot {
-        color: var(--my-mid-gray);
-    }
+.meta-dot {
+	color: var(--border-strong);
+}
 
-    .field-chips {
-        display: flex;
-        align-items: center;
-        gap: 0.35rem;
-        flex-wrap: wrap;
-    }
+.mode-pill {
+	font-size: 0.82rem;
+	font-weight: 600;
+	padding: 0.14rem 0.55rem;
+	border-radius: 999px;
+	background: var(--surface-hover);
+	color: var(--text-secondary);
+}
 
-    .chips-label {
-        font-size: 0.78rem;
-        color: var(--my-mid-gray);
-        margin-right: 0.15rem;
-    }
+.mode-pill.hybrid {
+	background: var(--accent-tint);
+	color: var(--my-dark-green);
+}
 
-    .field-chip {
-        font-family: var(--font-mono);
-        font-size: 0.75rem;
-        padding: 0.15rem 0.48rem;
-        border-radius: 999px;
-        border: 1px solid #d5dbe2;
-        background: white;
-        color: var(--my-dark-gray);
-        cursor: pointer;
-        transition: border-color 0.15s ease, background-color 0.15s ease;
-    }
+.model-pill {
+	font-family: var(--font-mono);
+	font-size: 0.8rem;
+	padding: 0.14rem 0.55rem;
+	border-radius: 999px;
+	background: var(--surface-subtle);
+	color: var(--text-muted);
+	border: 1px solid var(--border-subtle);
+}
 
-    .field-chip:hover {
-        border-color: var(--my-dark-green);
-        background: #e9f5ee;
-    }
+.header-actions {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	flex-shrink: 0;
+}
 
-    .field-chip.embedded {
-        border-color: #a8d5ba;
-        background: #eef8f2;
-        color: var(--my-dark-green);
-    }
+.btn-outline {
+	background: var(--surface-canvas);
+	color: var(--text-primary);
+	border: 1px solid var(--border-subtle);
+}
 
-    .empty-results-card {
-        max-width: 36rem;
-        margin: 2rem auto;
-        padding: 1.75rem 1.5rem;
-        background: white;
-        border: 1px solid #e2e6eb;
-        border-radius: var(--my-border-radius);
-        text-align: center;
-    }
+.btn-outline:hover:not(:disabled) {
+	background: var(--surface-hover);
+	border-color: var(--border-strong);
+}
 
-    .empty-results-card h2 {
-        font-size: 1.1rem;
-        color: var(--my-dark-gray);
-        margin-bottom: 0.4rem;
-    }
+.btn-sm {
+	height: 38px;
+	padding: 0 0.85rem;
+	font-size: 0.9rem;
+}
 
-    .empty-results-card p {
-        font-size: 0.88rem;
-        color: var(--my-mid-gray);
-    }
+.btn-xs {
+	height: 30px;
+	padding: 0 0.8rem;
+	font-size: 0.88rem;
+	border-radius: 6px;
+}
 
-    .form-container {
-        max-width: 100%;
-        margin: 1rem 2rem auto;
-        background-color: white;
-        padding: 20px;
-        border: 1px solid var(--my-light-gray);
-        border-radius: var(--my-border-radius);
-        box-shadow: var(--my-shadow);
-    }
+.export-meta {
+	font-size: 0.8rem;
+	color: var(--my-dark-green);
+	background: var(--accent-tint);
+	padding: 0.1rem 0.45rem;
+	border-radius: 999px;
+	font-weight: 600;
+}
 
-    .form-container input[type="text"],
-    .form-container input[type="number"],
-    .form-container select {
-        width: 100%;
-        padding: 12px;
-        border-radius: 8px;
-        border: 1px solid rgba(0, 0, 0, 0.1);
-        background-color: rgba(0, 0, 0, 0.02);
-        font-size: 15px;
-        transition: all 0.2s ease;
-    }
+.saved-badge {
+	font-size: 0.84rem;
+	font-weight: 600;
+	color: var(--my-dark-green);
+	background: var(--accent-tint);
+	border: 1px solid var(--accent-border);
+	padding: 0.24rem 0.65rem;
+	border-radius: 999px;
+}
 
-    .form-container input[type="text"]:focus,
-    .form-container input[type="number"]:focus,
-    .form-container select:focus {
-        outline: none;
-        border-color: var(--my-green);
-        box-shadow: var(--my-shadow);
-    }
+/* Compact search + filter toolbar */
+.toolbar {
+	display: flex;
+	flex-direction: column;
+	gap: 0.55rem;
+	padding: 0.6rem 1.15rem;
+	border-bottom: 1px solid var(--border-subtle);
+	background: var(--surface-canvas);
+	flex-shrink: 0;
+}
 
-    .config-options {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-        gap: 1rem;
-    }
+.toolbar-row {
+	display: flex;
+	align-items: center;
+	gap: 0.6rem;
+	flex-wrap: wrap;
+}
 
-    @media (max-width: 768px) {
-        .config-options {
-            grid-template-columns: 1fr;
-        }
-    }
+.search-field-wrap {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	flex: 1 1 20rem;
+	min-width: 15rem;
+	height: 40px;
+	padding: 0 0.35rem 0 0.75rem;
+	background: var(--surface-subtle);
+	border: 1px solid var(--border-subtle);
+	border-radius: 8px;
+	transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
 
-    .search-group label {
-        display: block;
-        margin-bottom: 8px;
-        font-size: 18px;
-        font-weight: 500;
-        color: var(--my-mid-gray);
-    }
+.search-field-wrap:focus-within {
+	background: var(--surface-canvas);
+	border-color: var(--my-green);
+	box-shadow: 0 0 0 2px rgba(46, 125, 82, 0.12);
+}
 
-    .search-group {
-        position: relative;
-        flex-direction: column;
-        padding-top: 15px;
-    }
+.search-field-icon {
+	color: var(--text-muted);
+	flex-shrink: 0;
+}
 
-    .search-group [type="range"] {
-        width: 100%;
-    }
+.toolbar-search-input {
+	flex: 1;
+	min-width: 0;
+	border: none !important;
+	background: transparent !important;
+	box-shadow: none !important;
+	padding: 0 0.3rem !important;
+	height: 100%;
+	font-size: 0.96rem;
+	color: var(--text-primary);
+}
 
-    .search-bar {
-        margin-top: 2rem;
-        font-size: 1.25rem;
-        padding: 1rem;
-        width: 100%;
-        box-sizing: border-box;
-    }
+.toolbar-search-input::placeholder {
+	color: var(--text-muted);
+}
 
-    .search-bar.full-width {
-        width: 100%;
-    }
+.btn-cancel {
+	background: #dc2626;
+	color: white;
+	border-color: #dc2626;
+}
 
-    .error-box {
-        box-shadow: var(--my-popup-shadow);
-        background-color: #fee2e2;
-        color: #b91c1c;
-        padding: 12px;
-        border-radius: 6px;
-        margin-bottom: 16px;
-        display: flex;
-        align-items: center;
-    }
+.btn-cancel:hover {
+	background: #b91c1c;
+}
 
-    .button-container {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        margin-top: 0.5rem;
-        flex-wrap: wrap;
-    }
+.filter-pills {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	flex-wrap: wrap;
+}
 
-    .saved-badge {
-        font-size: 0.82rem;
-        font-weight: 600;
-        color: var(--my-dark-green);
-        background: #e2efe7;
-        padding: 0.3rem 0.65rem;
-        border-radius: 999px;
-    }
+.pill-control {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	height: 40px;
+	margin: 0;
+	padding: 0 0.65rem;
+	background: var(--surface-canvas);
+	border: 1px solid var(--border-subtle);
+	border-radius: 8px;
+	font-size: 0.88rem;
+	font-weight: 500;
+	color: var(--text-secondary);
+}
 
-    .inline-favorite-bar {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        margin-top: 0.75rem;
-        padding: 0.65rem 0.75rem;
-        background: #f6f8fa;
-        border: 1px solid #dfe3e8;
-        border-radius: 8px;
-        flex-wrap: wrap;
-    }
+.pill-label {
+	color: var(--text-muted);
+	white-space: nowrap;
+	font-size: 0.84rem;
+}
 
-    .inline-favorite-bar input {
-        flex: 1;
-        min-width: 14rem;
-    }
+.pill-control select,
+.pill-control .pill-num {
+	width: auto;
+	border: none;
+	background: transparent;
+	padding: 0;
+	font-size: 0.9rem;
+	font-weight: 600;
+	color: var(--text-primary);
+	box-shadow: none;
+}
 
-    .btn-secondary {
-        background: white;
-        color: var(--my-dark-gray);
-        border: 1px solid #d0d5dd;
-    }
+.pill-control select {
+	cursor: pointer;
+	padding-right: 0.2rem;
+}
 
-    .btn-secondary:hover {
-        background: var(--my-light-gray);
-    }
+.pill-control .pill-num {
+	width: 4.1rem;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
 
-    .btn-cancel {
-        background-color: #dc3545;
-        color: white;
-    }
+.pill-slider input[type="range"] {
+	width: 5.5rem;
+	accent-color: var(--my-green);
+	cursor: pointer;
+}
 
-    .btn-cancel:hover {
-        background-color: #c82333;
-    }
+/* Column filter chips strip */
+.field-chips-bar {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	min-width: 0;
+}
+
+.chips-label {
+	font-size: 0.84rem;
+	color: var(--text-muted);
+	flex-shrink: 0;
+}
+
+.field-chips-scroll {
+	display: flex;
+	align-items: center;
+	gap: 0.35rem;
+	overflow-x: auto;
+	scrollbar-width: none;
+	padding-bottom: 1px;
+}
+
+.field-chips-scroll::-webkit-scrollbar {
+	display: none;
+}
+
+.field-chip {
+	font-family: var(--font-mono);
+	font-size: 0.82rem;
+	padding: 0.18rem 0.55rem;
+	border-radius: 999px;
+	border: 1px solid var(--border-subtle);
+	background: var(--surface-subtle);
+	color: var(--text-secondary);
+	white-space: nowrap;
+	cursor: pointer;
+	transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.field-chip:hover {
+	border-color: var(--my-green);
+	background: var(--accent-tint);
+	color: var(--my-dark-green);
+}
+
+.field-chip.embedded {
+	border-color: var(--accent-border);
+	background: var(--accent-tint);
+	color: var(--my-dark-green);
+}
+
+.error-strip {
+	background: #fef2f2;
+	border: 1px solid #fecaca;
+	color: #991b1b;
+	padding: 0.45rem 0.7rem;
+	border-radius: 6px;
+	font-size: 0.82rem;
+}
+
+.inline-favorite-bar {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	padding: 0.45rem 0.6rem;
+	background: var(--surface-subtle);
+	border: 1px solid var(--border-subtle);
+	border-radius: 7px;
+}
+
+.inline-favorite-bar input {
+	flex: 1;
+	min-width: 12rem;
+	height: 28px;
+	font-size: 0.82rem;
+}
+
+/* Main full-viewport table stage */
+.table-stage {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	background: var(--surface-canvas);
+}
+
+.stage-empty {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	padding: 2rem;
+	text-align: center;
+	color: var(--text-muted);
+}
+
+.stage-empty h2 {
+	font-size: 1.15rem;
+	font-weight: 600;
+	color: var(--text-primary);
+	margin-bottom: 0.4rem;
+}
+
+.stage-empty p {
+	font-size: 0.96rem;
+	color: var(--text-muted);
+}
+
+.stage-hint {
+	font-size: 0.98rem;
+	color: var(--text-muted);
+}
 </style>

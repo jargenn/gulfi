@@ -337,10 +337,17 @@ function handleSubmit(event: SubmitEvent) {
 
 <style>
 .config-page {
-	max-width: 64rem;
-	margin: 1.5rem auto;
-	padding: 0 1.5rem 2rem;
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 1.5rem 2rem 2.5rem;
 	width: 100%;
+}
+
+.config-page > * {
+	max-width: 64rem;
+	margin-left: auto;
+	margin-right: auto;
 }
 
 .config-header {

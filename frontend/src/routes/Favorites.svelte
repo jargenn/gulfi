@@ -8,7 +8,7 @@ const { model, dispatch, destroy } = createFavoritesRuntime();
 onDestroy(destroy);
 </script>
 
-<main>
+<main class="main-content">
     {#if $model.items.length > 0}
         <div class="legend">
             <div class="legend-title">Referencia</div>
@@ -42,31 +42,33 @@ onDestroy(destroy);
                     <div class="card-content wrap-text">
                         {fav.data.slice(0, 300)}...
                     </div>
-                    <button
-                        onclick={() =>
-                            dispatch({
-                                type: "DELETE_REQUESTED",
-                                nombre: fav.nombre,
-                            })}
-                        class="btn delete-button"
-                        aria-label="Borrar de favoritos"
-                        title="Borrar de favoritos"
-                    >
-                        Borrar
-                    </button>
-                    <button
-                        class="btn search-button"
-                        onclick={() =>
-                            dispatch({
-                                type: "DOWNLOAD_CSV_REQUESTED",
-                                data: fav.data,
-                                nombre: fav.nombre,
-                            })}
-                        aria-label="Descargar"
-                        title="Descargar"
-                    >
-                        Descargar
-                    </button>
+                    <div class="card-footer">
+                        <button
+                            onclick={() =>
+                                dispatch({
+                                    type: "DELETE_REQUESTED",
+                                    nombre: fav.nombre,
+                                })}
+                            class="btn delete-button"
+                            aria-label="Borrar de favoritos"
+                            title="Borrar de favoritos"
+                        >
+                            Borrar
+                        </button>
+                        <button
+                            class="btn search-button"
+                            onclick={() =>
+                                dispatch({
+                                    type: "DOWNLOAD_CSV_REQUESTED",
+                                    data: fav.data,
+                                    nombre: fav.nombre,
+                                })}
+                            aria-label="Descargar"
+                            title="Descargar"
+                        >
+                            Descargar
+                        </button>
+                    </div>
                 </div>
             {/each}
         </div>

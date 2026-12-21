@@ -7,7 +7,20 @@ const { model, dispatch, destroy } = createHistoryRuntime();
 onDestroy(destroy);
 </script>
 
-<HistoryList
-	items={$model.items}
-	onDelete={(id, query) => dispatch({ type: "DELETE_REQUESTED", id, query })}
-/>
+<main class="history-route">
+	<HistoryList
+		items={$model.items}
+		onDelete={(id, query) => dispatch({ type: "DELETE_REQUESTED", id, query })}
+	/>
+</main>
+
+<style>
+.history-route {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	background: var(--surface-canvas);
+}
+</style>

@@ -2,6 +2,7 @@ import { noCmd, type UpdateResult, withCmd } from "../tea/runtime";
 import type { SearchStrategy } from "../types";
 
 export const PAGE_SIZE = 10;
+export const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 export const CELL_PREVIEW_MAX_CHARS = 160;
 const DEFAULT_HIDDEN_COLUMNS = new Set([
   "input",
@@ -32,6 +33,7 @@ export interface SearchModel {
   hiddenColumnIndices: number[];
   rows: string[][];
   page: number;
+  pageSize: number;
   expandedCells: string[];
   inspectedRowIndex: number | null;
   selectedColumns: number[];
@@ -61,6 +63,7 @@ export type SearchMsg =
     }
   | { type: "SEARCH_FAILED"; error: string }
   | { type: "SET_PAGE"; page: number }
+  | { type: "SET_PAGE_SIZE"; pageSize: number }
   | { type: "TOGGLE_CELL"; key: string }
   | { type: "OPEN_ROW_DRAWER"; rowIndex: number }
   | { type: "CLOSE_ROW_DRAWER" }
@@ -116,13 +119,15 @@ export function cellPreviewText(cell: string): string {
 }
 
 export function totalPages(model: SearchModel): number {
-  return Math.max(1, Math.ceil(model.rows.length / PAGE_SIZE));
+  const size = model.pageSize > 0 ? model.pageSize : PAGE_SIZE;
+  return Math.max(1, Math.ceil(model.rows.length / size));
 }
 
 // ui[impl search.results.paginate-and-select]
 export function pageRows(model: SearchModel): string[][] {
-  const start = model.page * PAGE_SIZE;
-  return model.rows.slice(start, start + PAGE_SIZE);
+  const size = model.pageSize > 0 ? model.pageSize : PAGE_SIZE;
+  const start = model.page * size;
+  return model.rows.slice(start, start + size);
 }
 
 export function escapeCsvCell(value: string): string {
@@ -271,6 +276,7 @@ export function initSearch(
     hiddenColumnIndices: [],
     rows: [],
     page: 0,
+    pageSize: PAGE_SIZE,
     expandedCells: [],
     inspectedRowIndex: null,
     selectedColumns: [],
@@ -419,6 +425,12 @@ export function updateSearch(
       return noCmd({ ...model, page });
     }
 
+    case "SET_PAGE_SIZE": {
+      const pageSize =
+        Number.isFinite(msg.pageSize) && msg.pageSize > 0 ? Math.floor(msg.pageSize) : PAGE_SIZE;
+      return noCmd({ ...model, pageSize, page: 0 });
+    }
+
     case "TOGGLE_CELL": {
       const expanded = model.expandedCells.includes(msg.key)
         ? model.expandedCells.filter((k) => k !== msg.key)
@@ -516,8 +528,9 @@ export function updateSearch(
     }
 
     case "TOGGLE_PAGE_ROWS": {
-      const start = model.page * PAGE_SIZE;
-      const end = Math.min(model.rows.length, start + PAGE_SIZE);
+      const size = model.pageSize > 0 ? model.pageSize : PAGE_SIZE;
+      const start = model.page * size;
+      const end = Math.min(model.rows.length, start + size);
       const pageIndices: number[] = [];
       for (let i = start; i < end; i++) pageIndices.push(i);
       if (pageIndices.length === 0) return noCmd(model);

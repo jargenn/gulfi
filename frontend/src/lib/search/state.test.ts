@@ -301,4 +301,25 @@ describe("search TEA update", () => {
     expect(model.limit).toBeNull();
     expect(buildSearchParams(model).get("limit")).toBeNull();
   });
+
+  it("supports changing page size and resets page to 0", () => {
+    let [model] = initSearch("candidates");
+    const batch = Array.from({ length: 30 }, (_, i) => [`row-${i}`]);
+    [model] = updateSearch(model, {
+      type: "SEARCH_SUCCEEDED",
+      columns: ["name"],
+      rows: batch,
+    });
+    expect(model.pageSize).toBe(PAGE_SIZE);
+    expect(totalPages(model)).toBe(3);
+
+    [model] = updateSearch(model, { type: "SET_PAGE", page: 2 });
+    expect(model.page).toBe(2);
+
+    [model] = updateSearch(model, { type: "SET_PAGE_SIZE", pageSize: 25 });
+    expect(model.pageSize).toBe(25);
+    expect(model.page).toBe(0);
+    expect(totalPages(model)).toBe(2);
+    expect(pageRows(model)).toHaveLength(25);
+  });
 });
