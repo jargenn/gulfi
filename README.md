@@ -36,6 +36,19 @@ nix build
 nix build .#static
 ```
 
+## Specifications & Traceability
+
+Gulfi uses [Tracey](https://tracey.bearcove.eu/) to track requirements across specifications, implementations, and tests:
+
+- **Core engine & API (`gulfi`)**: `docs/spec/gulfi/` (`gulfi[...]` markers)
+- **Web UI (`gulfi-ui`)**: `docs/spec/ui/` (`ui[...]` markers)
+
+Browse spec coverage interactively with:
+
+```bash
+just tracey
+```
+
 ## License
 
 GPL-3.0 — see [LICENSE](LICENSE).
