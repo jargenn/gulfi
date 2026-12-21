@@ -39,7 +39,8 @@ pub async fn historial_summary(
                 conn,
                 "select id, query from historial where doc = :doc order by timestamp desc",
                 |row| {
-                    let id: u64 = row.get(0).unwrap_or_default();
+                    let id =
+                        u64::try_from(row.get::<_, i64>(0).unwrap_or_default()).unwrap_or_default();
                     let query: String = row.get(1).unwrap_or_default();
 
                     let data = HistorialView::new(id, query);
@@ -76,12 +77,12 @@ pub async fn historial_detailed(
                 conn,
                 "select id, query, strategy, peso_fts, peso_semantic, neighbors, timestamp from historial where doc = :doc order by timestamp desc",
                 move |row| {
-                    let id: u64 = row.get(0).unwrap_or_default();
+                    let id = u64::try_from(row.get::<_, i64>(0).unwrap_or_default()).unwrap_or_default();
                     let raw_query: String = row.get(1).unwrap_or_default();
                     let strategy: SearchStrategy = row.get(2).unwrap_or_default();
                     let peso_fts: f32 = row.get(3).unwrap_or_default();
                     let peso_semantic: f32 = row.get(4).unwrap_or_default();
-                    let neighbors: u64 = row.get(5).unwrap_or_default();
+                    let neighbors = u64::try_from(row.get::<_, i64>(5).unwrap_or_default()).unwrap_or_default();
                     let timestamp_str: String = row.get(6).unwrap_or_default();
 
                     let timestamp = parse_sqlite_timestamp(&timestamp_str);

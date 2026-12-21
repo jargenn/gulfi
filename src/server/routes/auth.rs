@@ -34,7 +34,7 @@ pub async fn auth(
 
             let (id, username, password_hash) = stmt
                 .query_row(params![username], |row| {
-                    let id: usize = row.get(0)?;
+                    let id: i64 = row.get(0)?;
                     let username: String = row.get(1)?;
                     let password_hash: String = row.get(2)?;
 

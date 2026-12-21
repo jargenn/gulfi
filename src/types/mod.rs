@@ -3,7 +3,7 @@ pub mod embedding_events;
 use eyre::Report;
 use rusqlite::{
     ToSql,
-    types::{FromSql, FromSqlError, ToSqlOutput, ValueRef},
+    types::{Assign, FromSql, FromSqlError, ValueRef},
 };
 use thiserror::Error;
 
@@ -36,12 +36,12 @@ impl TryFrom<String> for SearchStrategy {
 }
 
 impl ToSql for SearchStrategy {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+    fn to_sql(&self, a: Assign<'_>) -> rusqlite::Result<()> {
         let value = match self {
             SearchStrategy::Fts => "Fts",
             SearchStrategy::ReciprocalRankFusion => "ReciprocalRankFusion",
         };
-        Ok(ToSqlOutput::from(value))
+        value.to_sql(a)
     }
 }
 

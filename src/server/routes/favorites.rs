@@ -51,7 +51,7 @@ pub async fn favoritos(
             )?;
             let rows = statement
                 .query_map([doc], |row| {
-                    let id: u64 = row.get(0).unwrap_or_default();
+                    let id = u64::try_from(row.get::<_, i64>(0).unwrap_or_default()).unwrap_or_default();
                     let nombre: String = row.get(1).unwrap_or_default();
                     let data: String = row.get(2).unwrap_or_default();
                     let timestamp_str: String = row.get(3).unwrap_or_default();

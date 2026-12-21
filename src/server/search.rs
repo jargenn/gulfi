@@ -42,12 +42,12 @@ pub enum SqlParam {
 }
 
 impl ToSql for SqlParam {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+    fn to_sql(&self, a: rusqlite::types::Assign<'_>) -> rusqlite::Result<()> {
         match self {
-            SqlParam::Text(s) => s.to_sql(),
-            SqlParam::Int(i) => i.to_sql(),
-            SqlParam::Float(f) => f.to_sql(),
-            SqlParam::Blob(b) => b.to_sql(),
+            SqlParam::Text(s) => s.to_sql(a),
+            SqlParam::Int(i) => i.to_sql(a),
+            SqlParam::Float(f) => f.to_sql(a),
+            SqlParam::Blob(b) => b.to_sql(a),
         }
     }
 }
@@ -214,7 +214,7 @@ fn execute_fts_search(conn: &Connection, search: &StreamSearch) -> Result<Search
         err: format!("Failed to prepare FTS query for '{doc_name}': {e}"),
     })?;
 
-    let columns: Vec<String> = stmt.column_names().into_iter().map(str::to_owned).collect();
+    let columns: Vec<String> = stmt.column_names().map(str::to_owned).collect();
     let named_refs: Vec<(&str, &dyn ToSql)> =
         named_params.iter().map(|(k, v)| (k.as_str(), v as &dyn ToSql)).collect();
 

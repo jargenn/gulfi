@@ -1,5 +1,9 @@
 # Gulfi
 
+[![CI](https://github.com/jargenn/gulfi/actions/workflows/ci.yml/badge.svg)](https://github.com/jargenn/gulfi/actions/workflows/ci.yml)
+[![Binary Cache](https://github.com/jargenn/gulfi/actions/workflows/push-to-cache.yml/badge.svg)](https://github.com/jargenn/gulfi/actions/workflows/push-to-cache.yml)
+[![Release](https://github.com/jargenn/gulfi/actions/workflows/release.yml/badge.svg)](https://github.com/jargenn/gulfi/actions/workflows/release.yml)
+
 A lightweight, single-binary local search engine backed by SQLite (`FTS5`) and pure-Rust vector search.
 
 > **Work in progress** — Gulfi is actively evolving and interfaces may change.

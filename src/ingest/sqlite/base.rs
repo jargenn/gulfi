@@ -434,8 +434,9 @@ pub fn update_fts_data(
     conn.execute(&format!("insert into fts_{doc_name}(fts_{doc_name}) values('rebuild')"), [])?;
     conn.execute(&format!("insert into fts_{doc_name}(fts_{doc_name}) values('optimize')"), [])?;
 
-    let count: usize =
+    let count: i64 =
         conn.query_row(&format!("select count(*) from {doc_name}"), [], |row| row.get(0))?;
+    let count = usize::try_from(count).unwrap_or_default();
 
     if let Some(tx) = progress {
         let _ = tx.send(IngestEvent::FtsCompleted {
@@ -480,7 +481,7 @@ pub fn update_vec_data(
         ))?;
 
         let rows = statement.query_map([], |row| {
-            let id: u64 = row.get(0)?;
+            let id = u64::try_from(row.get::<_, i64>(0)?).unwrap_or_default();
             let input: String = row.get(1)?;
             let existing_hash: Option<String> = row.get(2)?;
             Ok((id, input, existing_hash))
@@ -632,8 +633,9 @@ pub fn update_vec_data(
                         }
                         let bytes = crate::vector::encode_f32_le(&embedding);
                         let hash = hashes_by_id.get(&id).map(String::as_str).unwrap_or("");
+                        let row_id = i64::try_from(id).wrap_err("row id exceeds i64::MAX")?;
                         insertions += stmt
-                            .execute(rusqlite::params![id, hash, bytes])
+                            .execute(rusqlite::params![row_id, hash, bytes])
                             .wrap_err_with(|| {
                                 format!("Failed to insert embedding for row {id} in vec_{doc_name}")
                             })?;
