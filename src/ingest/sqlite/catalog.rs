@@ -81,13 +81,9 @@ pub fn list_documents(conn: &Connection) -> Result<Vec<Document>> {
     for row in rows {
         let (name, fields_json) = row?;
         let mut de = serde_json::Deserializer::from_str(&fields_json);
-        let fields: Vec<crate::ingest::reader::Field> =
-            serde_path_to_error::deserialize(&mut de).map_err(|e| {
-            eyre::eyre!(
-                "Corrupt catalog schema for '{name}' at '{}': {}",
-                e.path(),
-                e.inner()
-            )
+        let fields: Vec<crate::ingest::reader::Field> = serde_path_to_error::deserialize(&mut de)
+            .map_err(|e| {
+            eyre::eyre!("Corrupt catalog schema for '{name}' at '{}': {}", e.path(), e.inner())
         })?;
         docs.push(Document { name, fields });
     }
@@ -206,13 +202,9 @@ pub fn list_document_summaries(conn: &Connection) -> Result<Vec<DocumentSummary>
             .wrap_err_with(|| format!("Invalid document identifier '{name}' in catalog"))?;
 
         let mut de = serde_json::Deserializer::from_str(&fields_json);
-        let fields: Vec<crate::ingest::reader::Field> =
-            serde_path_to_error::deserialize(&mut de).map_err(|e| {
-            eyre::eyre!(
-                "Corrupt catalog schema for '{name}' at '{}': {}",
-                e.path(),
-                e.inner()
-            )
+        let fields: Vec<crate::ingest::reader::Field> = serde_path_to_error::deserialize(&mut de)
+            .map_err(|e| {
+            eyre::eyre!("Corrupt catalog schema for '{name}' at '{}': {}", e.path(), e.inner())
         })?;
 
         let row_count = count_table_rows(conn, &name)

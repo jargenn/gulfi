@@ -165,14 +165,38 @@ fn fails_with_no_colon_to_split_query() {
 
 #[test]
 fn fails_with_token_missing_value() {
-    let result = Query::parse("query: Lautaro, city:");
-    assert!(matches!(result, Err(ParsingError::MissingValue(':'))));
+    check(
+        "query: Lautaro, city:",
+        expect![[r#"
+            Err(
+                MissingValue(
+                    ':',
+                ),
+            )
+        "#]],
+    );
 
-    let result = Query::parse("query: Lautaro, edad>");
-    assert!(matches!(result, Err(ParsingError::MissingValue('>'))));
+    check(
+        "query: Lautaro, edad>",
+        expect![[r#"
+            Err(
+                MissingValue(
+                    '>',
+                ),
+            )
+        "#]],
+    );
 
-    let result = Query::parse("query: Lautaro, edad<");
-    assert!(matches!(result, Err(ParsingError::MissingValue('<'))));
+    check(
+        "query: Lautaro, edad<",
+        expect![[r#"
+            Err(
+                MissingValue(
+                    '<',
+                ),
+            )
+        "#]],
+    );
 }
 
 #[test]
@@ -270,24 +294,33 @@ fn parses_structured_filters() {
     let q = Query::from_raw(
         "rust, sqlite",
         vec![
-            Filter {
-                field: "city".into(),
-                op: FilterOp::Contains,
-                value: "Cordoba".into(),
-            },
-            Filter {
-                field: "age".into(),
-                op: FilterOp::Gte,
-                value: "25".into(),
-            },
+            Filter { field: "city".into(), op: FilterOp::Contains, value: "Cordoba".into() },
+            Filter { field: "age".into(), op: FilterOp::Gte, value: "25".into() },
         ],
-    )
-    .expect("from_raw should succeed");
+    );
 
-    assert_eq!(q.query, "rust, sqlite");
-    let constraints = q.constraints.expect("constraints");
-    assert_eq!(constraints["city"], vec![Constraint::Contains("Cordoba".into())]);
-    assert_eq!(constraints["age"], vec![Constraint::GreaterThanOrEqual("25".into())]);
+    expect![[r#"
+        Ok(
+            Query {
+                query: "rust, sqlite",
+                constraints: Some(
+                    {
+                        "age": [
+                            GreaterThanOrEqual(
+                                "25",
+                            ),
+                        ],
+                        "city": [
+                            Contains(
+                                "Cordoba",
+                            ),
+                        ],
+                    },
+                ),
+            },
+        )
+    "#]]
+    .assert_debug_eq(&q);
 }
 
 proptest! {

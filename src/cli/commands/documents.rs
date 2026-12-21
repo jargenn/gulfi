@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use eyre::eyre;
 use crate::ingest::open_connection;
+use eyre::eyre;
 
 use crate::cli::CliError;
 

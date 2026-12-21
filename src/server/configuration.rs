@@ -191,9 +191,8 @@ pub fn get_configuration_from(config_path: Option<&Path>) -> Result<Settings, co
         }
     };
 
-    let settings = config::Config::builder()
-        .add_source(config::File::from(path).required(true))
-        .build()?;
+    let settings =
+        config::Config::builder().add_source(config::File::from(path).required(true)).build()?;
 
     settings.try_deserialize()
 }
@@ -251,7 +250,10 @@ mod tests {
         assert_eq!(loaded.app_settings.log_level, defaults.app_settings.log_level);
         assert_eq!(loaded.app_settings.log_file, defaults.app_settings.log_file);
         assert_eq!(loaded.app_settings.open_browser, defaults.app_settings.open_browser);
-        assert_eq!(loaded.embedding_provider.endpoint_url, defaults.embedding_provider.endpoint_url);
+        assert_eq!(
+            loaded.embedding_provider.endpoint_url,
+            defaults.embedding_provider.endpoint_url
+        );
         assert!(loaded.embedding_provider.auth_token.is_none());
         assert_eq!(loaded.embedding_provider.model, defaults.embedding_provider.model);
         assert_eq!(loaded.embedding_provider.chunk_size, defaults.embedding_provider.chunk_size);

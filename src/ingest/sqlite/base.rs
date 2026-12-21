@@ -7,10 +7,10 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use csv::ReaderBuilder;
-use eyre::{Result, WrapErr, bail, eyre};
 use crate::embeddings::EmbeddingClient;
 use crate::types::embedding_events::EmbeddingEvent;
+use csv::ReaderBuilder;
+use eyre::{Result, WrapErr, bail, eyre};
 use rusqlite::{Connection, params_from_iter};
 use serde::{Deserialize, Serialize};
 
@@ -125,12 +125,8 @@ pub fn setup_sqlite(conn: &Connection, doc: &Document) -> Result<()> {
         .collect::<Vec<_>>()
         .join(", ");
 
-    let field_names: String = doc
-        .fields
-        .iter()
-        .map(|x| format!("\"{}\"", x.name))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let field_names: String =
+        doc.fields.iter().map(|x| format!("\"{}\"", x.name)).collect::<Vec<_>>().join(", ");
 
     let doc_columns = if fields_str.is_empty() {
         "_gulfi_id integer primary key, _gulfi_vec_input text".to_owned()
@@ -265,12 +261,7 @@ fn ingest_csv(
 
     let field_indices: Vec<Option<usize>> = fields
         .iter()
-        .map(|f| {
-            header_index
-                .get(f.source_key())
-                .or_else(|| header_index.get(&f.name))
-                .copied()
-        })
+        .map(|f| header_index.get(f.source_key()).or_else(|| header_index.get(&f.name)).copied())
         .collect();
 
     let embed_count = fields.iter().filter(|f| f.vec_input).count();
@@ -304,8 +295,7 @@ fn ingest_csv(
             })?;
         }
     }
-    tx.commit()
-        .wrap_err_with(|| format!("Failed to commit transaction for CSV '{label}'"))?;
+    tx.commit().wrap_err_with(|| format!("Failed to commit transaction for CSV '{label}'"))?;
 
     Ok(inserted)
 }
@@ -318,15 +308,9 @@ fn ingest_json(
 ) -> Result<usize> {
     let reader = input.open_reader()?;
     let mut de = serde_json::Deserializer::from_reader(reader);
-    let data: Vec<serde_json::Value> =
-        serde_path_to_error::deserialize(&mut de).map_err(|e| {
-            eyre!(
-                "Failed to parse JSON input '{}' at '{}': {}",
-                input.label(),
-                e.path(),
-                e.inner()
-            )
-        })?;
+    let data: Vec<serde_json::Value> = serde_path_to_error::deserialize(&mut de).map_err(|e| {
+        eyre!("Failed to parse JSON input '{}' at '{}': {}", input.label(), e.path(), e.inner())
+    })?;
 
     let embed_count = fields.iter().filter(|f| f.vec_input).count();
     let tx = conn.transaction()?;
@@ -376,11 +360,7 @@ fn ingest_jsonl(
                 eyre!("Failed to parse JSONL '{}' line {}: {e}", input.label(), line_idx + 1)
             })?;
             let obj = val.as_object().ok_or_else(|| {
-                eyre!(
-                    "JSONL input '{}' line {} must be a JSON object",
-                    input.label(),
-                    line_idx + 1
-                )
+                eyre!("JSONL input '{}' line {} must be a JSON object", input.label(), line_idx + 1)
             })?;
             let flat: HashMap<String, String> = flatten_json_object(obj).into_iter().collect();
             inserted += insert_mapped_row(&mut stmt, fields, &flat, embed_count, &mut params)?;
@@ -422,11 +402,8 @@ fn insert_mapped_row(
 /// Single-field embeddings stay plain; multi-field embeddings are labeled (`field: value`)
 /// separated by newlines so embedding models preserve column semantics.
 fn assemble_vec_input(parts: &[(&str, &str)]) -> String {
-    let non_empty: Vec<(&str, &str)> = parts
-        .iter()
-        .map(|(k, v)| (*k, v.trim()))
-        .filter(|(_, v)| !v.is_empty())
-        .collect();
+    let non_empty: Vec<(&str, &str)> =
+        parts.iter().map(|(k, v)| (*k, v.trim())).filter(|(_, v)| !v.is_empty()).collect();
 
     if non_empty.is_empty() {
         return String::new();
@@ -435,11 +412,7 @@ fn assemble_vec_input(parts: &[(&str, &str)]) -> String {
         return non_empty[0].1.to_owned();
     }
 
-    non_empty
-        .into_iter()
-        .map(|(k, v)| format!("{k}: {v}"))
-        .collect::<Vec<_>>()
-        .join("\n")
+    non_empty.into_iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join("\n")
 }
 
 /// Rebuilds and optimizes the external-content FTS5 table for `doc`.
@@ -588,17 +561,14 @@ pub fn update_vec_data(
         handles.push(std::thread::spawn(move || {
             // Build and drop `reqwest::blocking::Client` strictly on a plain OS thread
             // outside any Tokio runtime context (e.g. when called from `spawn_blocking`).
-            let http_client = match reqwest::blocking::ClientBuilder::new()
-                .deflate(true)
-                .gzip(true)
-                .build()
-            {
-                Ok(c) => c,
-                Err(e) => {
-                    let _ = result_tx.send(Err(format!("failed to build HTTP client: {e}")));
-                    return;
-                }
-            };
+            let http_client =
+                match reqwest::blocking::ClientBuilder::new().deflate(true).gzip(true).build() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let _ = result_tx.send(Err(format!("failed to build HTTP client: {e}")));
+                        return;
+                    }
+                };
 
             loop {
                 let next_job = {

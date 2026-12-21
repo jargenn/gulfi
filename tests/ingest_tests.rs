@@ -2,12 +2,12 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gulfi::embeddings::EmbeddingClient;
 use gulfi::ingest::{
     DIMENSION, Filetype, IngestOptions, IngestSource, IngestStrategy, MEMORY_DB_PATH, NamedBytes,
     content_hash, delete_document, document_exists, get_document, ingest, list_documents,
     open_connection, update_fts_data, update_vec_data,
 };
-use gulfi::embeddings::EmbeddingClient;
 use gulfi::vector::encode_f32_le;
 
 fn unique_temp_dir(prefix: &str) -> PathBuf {

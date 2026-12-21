@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 
-use eyre::{Result, bail};
 use crate::embeddings::EmbeddingClient;
 use crate::types::embedding_events::EmbeddingEvent;
+use eyre::{Result, bail};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
@@ -114,8 +114,7 @@ pub fn ingest(
     }
 
     setup_sqlite(conn, &doc)?;
-    let embedding_model =
-        client.map(|c| c.model.as_str()).unwrap_or(DEFAULT_EMBEDDING_MODEL);
+    let embedding_model = client.map(|c| c.model.as_str()).unwrap_or(DEFAULT_EMBEDDING_MODEL);
     let embedding_dim = client.and_then(|c| c.dimensions).unwrap_or(DIMENSION);
     upsert_document(conn, &doc, &source_label, embedding_model, embedding_dim)?;
 

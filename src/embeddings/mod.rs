@@ -154,9 +154,10 @@ impl EmbeddingClient {
         }
 
         let mut de = serde_json::Deserializer::from_slice(&payload);
-        let mut response: ResponseBody = serde_path_to_error::deserialize(&mut de).map_err(|e| {
-            eyre::eyre!("Failed to parse embeddings response at '{}': {}", e.path(), e.inner())
-        })?;
+        let mut response: ResponseBody =
+            serde_path_to_error::deserialize(&mut de).map_err(|e| {
+                eyre::eyre!("Failed to parse embeddings response at '{}': {}", e.path(), e.inner())
+            })?;
 
         // Sort by `index` when provided so out-of-order responses still align with `indices`.
         if response.embeddings.iter().all(|obj| obj.index.is_some()) {
@@ -215,10 +216,9 @@ impl EmbeddingClient {
             req_builder = req_builder.bearer_auth(token.expose_secret());
         }
 
-        let response = req_builder
-            .send()
-            .await
-            .wrap_err_with(|| format!("Failed to send embedding request to {}", self.endpoint_url))?;
+        let response = req_builder.send().await.wrap_err_with(|| {
+            format!("Failed to send embedding request to {}", self.endpoint_url)
+        })?;
 
         let status = response.status();
         if !status.is_success() {

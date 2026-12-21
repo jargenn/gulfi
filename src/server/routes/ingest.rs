@@ -77,8 +77,7 @@ pub async fn preview_ingest(multipart: Multipart) -> Result<Json<IngestPreview>,
 
         for input in &inputs {
             let single = inspect_inputs(std::slice::from_ref(input), DEFAULT_PROFILE_SAMPLE_ROWS)?;
-            let col_set: BTreeSet<String> =
-                single.columns.iter().map(|c| c.name.clone()).collect();
+            let col_set: BTreeSet<String> = single.columns.iter().map(|c| c.name.clone()).collect();
             match &first_cols {
                 None => first_cols = Some(col_set),
                 Some(first) if first != &col_set => differ = true,
@@ -264,9 +263,7 @@ pub async fn ingest_document_stream(
                     EmbeddingEventKind::RateLimit { attempt, max_attempts } => {
                         warn!(
                             chunk_id = emb.proc_id,
-                            attempt,
-                            max_attempts,
-                            "Embedding provider rate limit hit"
+                            attempt, max_attempts, "Embedding provider rate limit hit"
                         );
                         Some(IngestStreamEvent::VecRateLimit {
                             chunk_id: emb.proc_id,
@@ -322,10 +319,7 @@ pub async fn ingest_document_stream(
                 error!(code = err.code(), err = %err, "Ingest stream failed");
                 send_ndjson(
                     &ndjson_tx,
-                    &IngestStreamEvent::Error {
-                        code: err.code().to_owned(),
-                        err: err.to_string(),
-                    },
+                    &IngestStreamEvent::Error { code: err.code().to_owned(), err: err.to_string() },
                 );
             }
         }
@@ -333,10 +327,7 @@ pub async fn ingest_document_stream(
 
     let response = (
         StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "application/x-ndjson"),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
+        [(header::CONTENT_TYPE, "application/x-ndjson"), (header::CACHE_CONTROL, "no-cache")],
         Body::from_stream(NdjsonStream(ndjson_rx)),
     )
         .into_response();
@@ -372,14 +363,12 @@ async fn parse_ingest_multipart(
                 let data = field
                     .bytes()
                     .await
-                    .map_err(|e| HttpError::invalid_input(format!("Failed to read file bytes: {e}")))?
+                    .map_err(|e| {
+                        HttpError::invalid_input(format!("Failed to read file bytes: {e}"))
+                    })?
                     .to_vec();
 
-                files.push(NamedBytes {
-                    name: filename,
-                    filetype,
-                    data,
-                });
+                files.push(NamedBytes { name: filename, filetype, data });
             }
             "embed_cols" => {
                 let text = read_text_field(field).await?;
@@ -441,19 +430,14 @@ async fn read_text_field(field: axum::extract::multipart::Field<'_>) -> Result<S
 }
 
 fn split_csv_list(raw: &str) -> impl Iterator<Item = String> + '_ {
-    raw.split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+    raw.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
 }
 
 fn parse_bool(raw: &str) -> Result<bool, HttpError> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "true" | "1" | "yes" => Ok(true),
         "false" | "0" | "no" | "" => Ok(false),
-        other => Err(HttpError::invalid_input(format!(
-            "Invalid boolean for 'force': '{other}'"
-        ))),
+        other => Err(HttpError::invalid_input(format!("Invalid boolean for 'force': '{other}'"))),
     }
 }
 
@@ -488,7 +472,5 @@ fn detect_filetype(filename: &str, content_type: Option<&str>) -> Result<Filetyp
         }
     }
 
-    Err(format!(
-        "Could not determine file type for '{filename}' (expected .csv or .json)"
-    ))
+    Err(format!("Could not determine file type for '{filename}' (expected .csv or .json)"))
 }

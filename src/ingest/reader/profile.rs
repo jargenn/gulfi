@@ -125,7 +125,9 @@ fn count_unquoted(line: &str, delim: u8) -> usize {
 
 /// Flattens a JSON object into `(key, string_value)` pairs, joining nested object keys with `.`.
 /// Arrays of primitives are joined with `", "`; other nested values fall back to compact JSON.
-pub fn flatten_json_object(obj: &serde_json::Map<String, serde_json::Value>) -> Vec<(String, String)> {
+pub fn flatten_json_object(
+    obj: &serde_json::Map<String, serde_json::Value>,
+) -> Vec<(String, String)> {
     let mut out = Vec::new();
     flatten_into(obj, "", &mut out);
     out
@@ -137,11 +139,7 @@ fn flatten_into(
     out: &mut Vec<(String, String)>,
 ) {
     for (key, value) in obj {
-        let full_key = if prefix.is_empty() {
-            key.clone()
-        } else {
-            format!("{prefix}.{key}")
-        };
+        let full_key = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
 
         match value {
             serde_json::Value::Object(nested) if !nested.is_empty() => {
@@ -247,13 +245,7 @@ struct ColumnAccumulator {
 
 impl ColumnAccumulator {
     fn new() -> Self {
-        Self {
-            all_int: true,
-            all_real: true,
-            all_bool: true,
-            all_date: true,
-            ..Default::default()
-        }
+        Self { all_int: true, all_real: true, all_bool: true, all_date: true, ..Default::default() }
     }
 
     fn observe(&mut self, raw_value: &str) {
@@ -390,9 +382,9 @@ fn looks_like_url_email_or_uuid(s: &str) -> bool {
         && s.as_bytes()[13] == b'-'
         && s.as_bytes()[18] == b'-'
         && s.as_bytes()[23] == b'-'
-        && s.bytes().enumerate().all(|(i, b)| {
-            matches!(i, 8 | 13 | 18 | 23) || b.is_ascii_hexdigit()
-        })
+        && s.bytes()
+            .enumerate()
+            .all(|(i, b)| matches!(i, 8 | 13 | 18 | 23) || b.is_ascii_hexdigit())
 }
 
 fn observe_row(
@@ -477,8 +469,8 @@ pub fn inspect_inputs(inputs: &[ResolvedInput], sample_rows: usize) -> Result<Sc
                 }
 
                 for record in csv_reader.records().take(remaining) {
-                    let record = record
-                        .map_err(|e| format_csv_error(&input.label(), delimiter, &e))?;
+                    let record =
+                        record.map_err(|e| format_csv_error(&input.label(), delimiter, &e))?;
                     let pairs: Vec<(String, String)> = headers
                         .iter()
                         .enumerate()

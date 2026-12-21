@@ -4,15 +4,15 @@ use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
 
-use color_eyre::owo_colors::OwoColorize;
-use eyre::eyre;
+use crate::embeddings::EmbeddingClient;
 use crate::ingest::{
     IngestEvent, IngestOptions, IngestReport, IngestSource, IngestStrategy, MEMORY_DB_PATH,
     ingest as run_ingest, open_connection,
 };
-use crate::embeddings::EmbeddingClient;
 use crate::server::configuration::EmbeddingProviderSettings;
 use crate::types::embedding_events::{EmbeddingEvent, EmbeddingEventKind};
+use color_eyre::owo_colors::OwoColorize;
+use eyre::eyre;
 
 use crate::cli::CliError;
 use crate::cli::osc7501::ProgramStatus;
@@ -61,10 +61,8 @@ pub fn handle<P: AsRef<Path>>(
 
     match result {
         Ok(report) => {
-            let done_msg = format!(
-                "Ingested '{}' ({} rows)",
-                report.document.name, report.rows_inserted
-            );
+            let done_msg =
+                format!("Ingested '{}' ({} rows)", report.document.name, report.rows_inserted);
             ProgramStatus::done(&done_msg).emit();
             eprint!("{}", format_summary(&report));
             Ok(report)
@@ -200,9 +198,7 @@ fn spawn_cli_progress_listener(rx: Receiver<IngestEvent>) -> JoinHandle<()> {
                     let msg = format!("Rebuilding fts_{doc_name}");
                     ProgramStatus::working(&msg).emit();
                 }
-                IngestEvent::VecStarted {
-                    doc_name, chunks, ..
-                } => {
+                IngestEvent::VecStarted { doc_name, chunks, .. } => {
                     active_doc = doc_name;
                     total_chunks = chunks;
                     completed_chunks = 0;
@@ -217,10 +213,9 @@ fn spawn_cli_progress_listener(rx: Receiver<IngestEvent>) -> JoinHandle<()> {
                 IngestEvent::Embedding(emb_event) => {
                     let job = emb_event.proc_id;
                     let is_rate_limited = match &emb_event.kind {
-                        EmbeddingEventKind::RateLimit {
-                            attempt,
-                            max_attempts,
-                        } => Some((*attempt, *max_attempts)),
+                        EmbeddingEventKind::RateLimit { attempt, max_attempts } => {
+                            Some((*attempt, *max_attempts))
+                        }
                         _ => None,
                     };
                     let new_status = ChunkStatus::from(emb_event);

@@ -5,15 +5,34 @@ use axum::{
     body::Body,
     http::{Method, Request, StatusCode, header},
 };
-use gulfi::ingest::{
-    ColumnType, DocumentSummary, IngestReport, ensure_catalog_table, open_connection,
-};
+use expect_test::{Expect, expect};
 use gulfi::embeddings::EmbeddingClient;
+use gulfi::ingest::{DocumentSummary, ensure_catalog_table, open_connection};
 use gulfi::server::routes::{IngestPreview, RuntimeConfig};
 use gulfi::server::startup::{ServerState, build_router};
 use http_body_util::BodyExt;
 use moka::future::Cache;
 use tower::ServiceExt;
+
+fn check(actual: impl ToString, expect: Expect) {
+    let actual = actual.to_string();
+    expect.assert_eq(&actual);
+}
+
+fn strip_timings(val: &mut serde_json::Value) {
+    if let Some(obj) = val.as_object_mut() {
+        obj.remove("elapsed_ms");
+        obj.remove("time_elapsed");
+        obj.remove("average");
+        for v in obj.values_mut() {
+            strip_timings(v);
+        }
+    } else if let Some(arr) = val.as_array_mut() {
+        for v in arr {
+            strip_timings(v);
+        }
+    }
+}
 
 fn test_state() -> (ServerState, std::path::PathBuf) {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
@@ -99,11 +118,43 @@ async fn test_ingest_csv_list_and_delete_roundtrip() {
     assert_eq!(resp.status(), StatusCode::CREATED);
 
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let report: IngestReport = serde_json::from_slice(&bytes).expect("ingest report json");
-    assert_eq!(report.document.name, "candidates");
-    assert_eq!(report.files_processed, 1);
-    assert_eq!(report.rows_inserted, 2);
-    assert_eq!(report.fts_synced, Some(2));
+    let mut report: serde_json::Value = serde_json::from_slice(&bytes).expect("ingest report json");
+    strip_timings(&mut report);
+    check(
+        serde_json::to_string_pretty(&report).expect("pretty json"),
+        expect![[r#"
+            {
+              "document": {
+                "fields": [
+                  {
+                    "name": "email",
+                    "unique": true,
+                    "vec_input": false
+                  },
+                  {
+                    "name": "city",
+                    "unique": false,
+                    "vec_input": false
+                  },
+                  {
+                    "name": "bio",
+                    "unique": false,
+                    "vec_input": true
+                  },
+                  {
+                    "name": "skills",
+                    "unique": false,
+                    "vec_input": true
+                  }
+                ],
+                "name": "candidates"
+              },
+              "files_processed": 1,
+              "fts_synced": 2,
+              "rows_inserted": 2,
+              "vec_stats": null
+            }"#]],
+    );
 
     // 2. GET /api/documents immediately sees the newly ingested document (no server restart / no lock)
     let resp = app
@@ -204,10 +255,8 @@ async fn test_ingest_preview_profiles_semicolon_csv_and_jsonl() {
                 1;Alice;Senior Rust systems engineer building local hybrid search engines.\n\
                 2;Bob;Machine learning engineer working on dense retrieval and embeddings.\n\
                 3;Carol;Distributed database architect focused on SQLite storage formats.\n";
-    let body = build_multipart_body(
-        boundary,
-        &[("file", Some("Team Roster.csv"), Some("text/csv"), csv)],
-    );
+    let body =
+        build_multipart_body(boundary, &[("file", Some("Team Roster.csv"), Some("text/csv"), csv)]);
 
     let req = Request::builder()
         .method(Method::POST)
@@ -221,23 +270,125 @@ async fn test_ingest_preview_profiles_semicolon_csv_and_jsonl() {
 
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     let preview: IngestPreview = serde_json::from_slice(&bytes).expect("preview json");
-    assert_eq!(preview.suggested_name, "team_roster");
-    assert_eq!(preview.files, 1);
-    assert_eq!(preview.profile.sampled_rows, 3);
-
-    let col_names: Vec<&str> = preview.profile.columns.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(col_names, vec!["id", "first_name", "description"]);
-
-    let id_col = &preview.profile.columns[0];
-    assert_eq!(id_col.raw_name, "ID");
-    assert_eq!(id_col.col_type, ColumnType::Integer);
-    assert!(id_col.suggested_unique);
-    assert!(!id_col.suggested_embed);
-
-    let desc_col = &preview.profile.columns[2];
-    assert_eq!(desc_col.col_type, ColumnType::Text);
-    assert!(desc_col.suggested_embed);
-    assert_eq!(desc_col.samples.len(), 3);
+    check(
+        serde_json::to_string_pretty(&preview).expect("pretty json"),
+        expect![[r#"
+            {
+              "suggested_name": "team_roster",
+              "files": 1,
+              "profile": {
+                "sampled_rows": 3,
+                "columns": [
+                  {
+                    "raw_name": "ID",
+                    "name": "id",
+                    "col_type": "integer",
+                    "non_null_count": 3,
+                    "distinct_count": 3,
+                    "avg_chars": 1.0,
+                    "avg_words": 1.0,
+                    "samples": [
+                      "1",
+                      "2",
+                      "3"
+                    ],
+                    "suggested_embed": false,
+                    "suggested_unique": true
+                  },
+                  {
+                    "raw_name": "First Name",
+                    "name": "first_name",
+                    "col_type": "text",
+                    "non_null_count": 3,
+                    "distinct_count": 3,
+                    "avg_chars": 4.3333335,
+                    "avg_words": 1.0,
+                    "samples": [
+                      "Alice",
+                      "Bob",
+                      "Carol"
+                    ],
+                    "suggested_embed": false,
+                    "suggested_unique": true
+                  },
+                  {
+                    "raw_name": "Description",
+                    "name": "description",
+                    "col_type": "text",
+                    "non_null_count": 3,
+                    "distinct_count": 3,
+                    "avg_chars": 66.333336,
+                    "avg_words": 8.666667,
+                    "samples": [
+                      "Senior Rust systems engineer building local hybrid search engines.",
+                      "Machine learning engineer working on dense retrieval and embeddings.",
+                      "Distributed database architect focused on SQLite storage formats."
+                    ],
+                    "suggested_embed": true,
+                    "suggested_unique": false
+                  }
+                ]
+              },
+              "file_profiles": [
+                {
+                  "filename": "Team Roster.csv",
+                  "filetype": "csv",
+                  "sampled_rows": 3,
+                  "columns": [
+                    {
+                      "raw_name": "ID",
+                      "name": "id",
+                      "col_type": "integer",
+                      "non_null_count": 3,
+                      "distinct_count": 3,
+                      "avg_chars": 1.0,
+                      "avg_words": 1.0,
+                      "samples": [
+                        "1",
+                        "2",
+                        "3"
+                      ],
+                      "suggested_embed": false,
+                      "suggested_unique": true
+                    },
+                    {
+                      "raw_name": "First Name",
+                      "name": "first_name",
+                      "col_type": "text",
+                      "non_null_count": 3,
+                      "distinct_count": 3,
+                      "avg_chars": 4.3333335,
+                      "avg_words": 1.0,
+                      "samples": [
+                        "Alice",
+                        "Bob",
+                        "Carol"
+                      ],
+                      "suggested_embed": false,
+                      "suggested_unique": true
+                    },
+                    {
+                      "raw_name": "Description",
+                      "name": "description",
+                      "col_type": "text",
+                      "non_null_count": 3,
+                      "distinct_count": 3,
+                      "avg_chars": 66.333336,
+                      "avg_words": 8.666667,
+                      "samples": [
+                        "Senior Rust systems engineer building local hybrid search engines.",
+                        "Machine learning engineer working on dense retrieval and embeddings.",
+                        "Distributed database architect focused on SQLite storage formats."
+                      ],
+                      "suggested_embed": true,
+                      "suggested_unique": false
+                    }
+                  ]
+                }
+              ],
+              "schemas_differ": false
+            }"#]],
+    );
 
     // 2. JSONL with nested object flattening
     let boundary = "----GulfiPreviewJsonl";
@@ -260,10 +411,119 @@ async fn test_ingest_preview_profiles_semicolon_csv_and_jsonl() {
 
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     let preview: IngestPreview = serde_json::from_slice(&bytes).expect("jsonl preview json");
-    assert_eq!(preview.suggested_name, "notes");
-    assert_eq!(preview.profile.sampled_rows, 2);
-    assert!(preview.profile.columns.iter().any(|c| c.name == "meta_author"));
-    assert!(preview.profile.columns.iter().any(|c| c.name == "body" && c.suggested_embed));
+    check(
+        serde_json::to_string_pretty(&preview).expect("pretty json"),
+        expect![[r#"
+            {
+              "suggested_name": "notes",
+              "files": 1,
+              "profile": {
+                "sampled_rows": 2,
+                "columns": [
+                  {
+                    "raw_name": "body",
+                    "name": "body",
+                    "col_type": "text",
+                    "non_null_count": 2,
+                    "distinct_count": 2,
+                    "avg_chars": 65.0,
+                    "avg_words": 9.0,
+                    "samples": [
+                      "Hybrid search combines BM25 and cosine similarity over embeddings.",
+                      "SQLite FTS5 provides fast lexical ranking for full-text queries."
+                    ],
+                    "suggested_embed": true,
+                    "suggested_unique": false
+                  },
+                  {
+                    "raw_name": "id",
+                    "name": "id",
+                    "col_type": "integer",
+                    "non_null_count": 2,
+                    "distinct_count": 2,
+                    "avg_chars": 1.0,
+                    "avg_words": 1.0,
+                    "samples": [
+                      "1",
+                      "2"
+                    ],
+                    "suggested_embed": false,
+                    "suggested_unique": true
+                  },
+                  {
+                    "raw_name": "meta.author",
+                    "name": "meta_author",
+                    "col_type": "text",
+                    "non_null_count": 2,
+                    "distinct_count": 2,
+                    "avg_chars": 4.0,
+                    "avg_words": 1.0,
+                    "samples": [
+                      "Ada",
+                      "Grace"
+                    ],
+                    "suggested_embed": false,
+                    "suggested_unique": true
+                  }
+                ]
+              },
+              "file_profiles": [
+                {
+                  "filename": "notes.jsonl",
+                  "filetype": "jsonl",
+                  "sampled_rows": 2,
+                  "columns": [
+                    {
+                      "raw_name": "body",
+                      "name": "body",
+                      "col_type": "text",
+                      "non_null_count": 2,
+                      "distinct_count": 2,
+                      "avg_chars": 65.0,
+                      "avg_words": 9.0,
+                      "samples": [
+                        "Hybrid search combines BM25 and cosine similarity over embeddings.",
+                        "SQLite FTS5 provides fast lexical ranking for full-text queries."
+                      ],
+                      "suggested_embed": true,
+                      "suggested_unique": false
+                    },
+                    {
+                      "raw_name": "id",
+                      "name": "id",
+                      "col_type": "integer",
+                      "non_null_count": 2,
+                      "distinct_count": 2,
+                      "avg_chars": 1.0,
+                      "avg_words": 1.0,
+                      "samples": [
+                        "1",
+                        "2"
+                      ],
+                      "suggested_embed": false,
+                      "suggested_unique": true
+                    },
+                    {
+                      "raw_name": "meta.author",
+                      "name": "meta_author",
+                      "col_type": "text",
+                      "non_null_count": 2,
+                      "distinct_count": 2,
+                      "avg_chars": 4.0,
+                      "avg_words": 1.0,
+                      "samples": [
+                        "Ada",
+                        "Grace"
+                      ],
+                      "suggested_embed": false,
+                      "suggested_unique": true
+                    }
+                  ]
+                }
+              ],
+              "schemas_differ": false
+            }"#]],
+    );
 
     // 3. Rejects empty upload
     let boundary = "----GulfiPreviewEmpty";
@@ -312,12 +572,191 @@ async fn test_heterogeneous_batch_preview_and_include_cols_ingest() {
     assert_eq!(resp.status(), StatusCode::OK);
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     let preview: IngestPreview = serde_json::from_slice(&bytes).expect("mixed preview json");
-    assert_eq!(preview.suggested_name, "mixed_folder");
-    assert_eq!(preview.files, 2);
-    assert!(preview.schemas_differ);
-    assert_eq!(preview.file_profiles.len(), 2);
-    assert_eq!(preview.file_profiles[0].filename, "people.csv");
-    assert_eq!(preview.file_profiles[1].filename, "profiles.jsonl");
+    check(
+        serde_json::to_string_pretty(&preview).expect("pretty json"),
+        expect![[r#"
+            {
+              "suggested_name": "mixed_folder",
+              "files": 2,
+              "profile": {
+                "sampled_rows": 2,
+                "columns": [
+                  {
+                    "raw_name": "id",
+                    "name": "id",
+                    "col_type": "integer",
+                    "non_null_count": 2,
+                    "distinct_count": 2,
+                    "avg_chars": 1.0,
+                    "avg_words": 1.0,
+                    "samples": [
+                      "1",
+                      "2"
+                    ],
+                    "suggested_embed": false,
+                    "suggested_unique": true
+                  },
+                  {
+                    "raw_name": "bio",
+                    "name": "bio",
+                    "col_type": "text",
+                    "non_null_count": 1,
+                    "distinct_count": 1,
+                    "avg_chars": 14.0,
+                    "avg_words": 2.0,
+                    "samples": [
+                      "Rust developer"
+                    ],
+                    "suggested_embed": false,
+                    "suggested_unique": true
+                  },
+                  {
+                    "raw_name": "internal_tag",
+                    "name": "internal_tag",
+                    "col_type": "text",
+                    "non_null_count": 1,
+                    "distinct_count": 1,
+                    "avg_chars": 7.0,
+                    "avg_words": 1.0,
+                    "samples": [
+                      "drop_me"
+                    ],
+                    "suggested_embed": false,
+                    "suggested_unique": true
+                  },
+                  {
+                    "raw_name": "extra",
+                    "name": "extra",
+                    "col_type": "text",
+                    "non_null_count": 1,
+                    "distinct_count": 1,
+                    "avg_chars": 7.0,
+                    "avg_words": 1.0,
+                    "samples": [
+                      "keep_me"
+                    ],
+                    "suggested_embed": false,
+                    "suggested_unique": true
+                  },
+                  {
+                    "raw_name": "summary",
+                    "name": "summary",
+                    "col_type": "text",
+                    "non_null_count": 1,
+                    "distinct_count": 1,
+                    "avg_chars": 16.0,
+                    "avg_words": 2.0,
+                    "samples": [
+                      "Search architect"
+                    ],
+                    "suggested_embed": false,
+                    "suggested_unique": true
+                  }
+                ]
+              },
+              "file_profiles": [
+                {
+                  "filename": "people.csv",
+                  "filetype": "csv",
+                  "sampled_rows": 1,
+                  "columns": [
+                    {
+                      "raw_name": "id",
+                      "name": "id",
+                      "col_type": "integer",
+                      "non_null_count": 1,
+                      "distinct_count": 1,
+                      "avg_chars": 1.0,
+                      "avg_words": 1.0,
+                      "samples": [
+                        "1"
+                      ],
+                      "suggested_embed": false,
+                      "suggested_unique": true
+                    },
+                    {
+                      "raw_name": "bio",
+                      "name": "bio",
+                      "col_type": "text",
+                      "non_null_count": 1,
+                      "distinct_count": 1,
+                      "avg_chars": 14.0,
+                      "avg_words": 2.0,
+                      "samples": [
+                        "Rust developer"
+                      ],
+                      "suggested_embed": false,
+                      "suggested_unique": true
+                    },
+                    {
+                      "raw_name": "internal_tag",
+                      "name": "internal_tag",
+                      "col_type": "text",
+                      "non_null_count": 1,
+                      "distinct_count": 1,
+                      "avg_chars": 7.0,
+                      "avg_words": 1.0,
+                      "samples": [
+                        "drop_me"
+                      ],
+                      "suggested_embed": false,
+                      "suggested_unique": true
+                    }
+                  ]
+                },
+                {
+                  "filename": "profiles.jsonl",
+                  "filetype": "jsonl",
+                  "sampled_rows": 1,
+                  "columns": [
+                    {
+                      "raw_name": "extra",
+                      "name": "extra",
+                      "col_type": "text",
+                      "non_null_count": 1,
+                      "distinct_count": 1,
+                      "avg_chars": 7.0,
+                      "avg_words": 1.0,
+                      "samples": [
+                        "keep_me"
+                      ],
+                      "suggested_embed": false,
+                      "suggested_unique": true
+                    },
+                    {
+                      "raw_name": "id",
+                      "name": "id",
+                      "col_type": "integer",
+                      "non_null_count": 1,
+                      "distinct_count": 1,
+                      "avg_chars": 1.0,
+                      "avg_words": 1.0,
+                      "samples": [
+                        "2"
+                      ],
+                      "suggested_embed": false,
+                      "suggested_unique": true
+                    },
+                    {
+                      "raw_name": "summary",
+                      "name": "summary",
+                      "col_type": "text",
+                      "non_null_count": 1,
+                      "distinct_count": 1,
+                      "avg_chars": 16.0,
+                      "avg_words": 2.0,
+                      "samples": [
+                        "Search architect"
+                      ],
+                      "suggested_embed": false,
+                      "suggested_unique": true
+                    }
+                  ]
+                }
+              ],
+              "schemas_differ": true
+            }"#]],
+    );
 
     // 2. Ingest with include_cols excludes internal_tag while keeping selected union
     let boundary = "----GulfiMixedIngest";
@@ -342,11 +781,43 @@ async fn test_heterogeneous_batch_preview_and_include_cols_ingest() {
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let report: IngestReport = serde_json::from_slice(&bytes).expect("mixed report json");
-    assert_eq!(report.files_processed, 2);
-    assert_eq!(report.rows_inserted, 2);
-    let field_names: Vec<&str> = report.document.fields.iter().map(|f| f.name.as_str()).collect();
-    assert_eq!(field_names, vec!["id", "bio", "extra", "summary"]);
+    let mut report: serde_json::Value = serde_json::from_slice(&bytes).expect("mixed report json");
+    strip_timings(&mut report);
+    check(
+        serde_json::to_string_pretty(&report).expect("pretty json"),
+        expect![[r#"
+            {
+              "document": {
+                "fields": [
+                  {
+                    "name": "id",
+                    "unique": false,
+                    "vec_input": false
+                  },
+                  {
+                    "name": "bio",
+                    "unique": false,
+                    "vec_input": true
+                  },
+                  {
+                    "name": "extra",
+                    "unique": false,
+                    "vec_input": false
+                  },
+                  {
+                    "name": "summary",
+                    "unique": false,
+                    "vec_input": true
+                  }
+                ],
+                "name": "mixed_folder"
+              },
+              "files_processed": 2,
+              "fts_synced": 2,
+              "rows_inserted": 2,
+              "vec_stats": null
+            }"#]],
+    );
 
     let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
@@ -365,11 +836,7 @@ async fn test_get_runtime_config_redacts_secrets() {
     let app = build_router(state).expect("router");
     let resp = app
         .oneshot(
-            Request::builder()
-                .method(Method::GET)
-                .uri("/api/config")
-                .body(Body::empty())
-                .unwrap(),
+            Request::builder().method(Method::GET).uri("/api/config").body(Body::empty()).unwrap(),
         )
         .await
         .unwrap();
@@ -455,11 +922,37 @@ async fn test_ingest_endpoint_with_vector_strategy_generates_embeddings() {
     assert_eq!(resp.status(), StatusCode::CREATED);
 
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let report: IngestReport = serde_json::from_slice(&bytes).expect("ingest report json");
-    assert_eq!(report.rows_inserted, 2);
-    assert_eq!(report.fts_synced, Some(2));
-    let vec_stats = report.vec_stats.expect("expected vec_stats for strategy=all");
-    assert_eq!(vec_stats.total_inserted, 2);
+    let mut report: serde_json::Value = serde_json::from_slice(&bytes).expect("ingest report json");
+    strip_timings(&mut report);
+    check(
+        serde_json::to_string_pretty(&report).expect("pretty json"),
+        expect![[r#"
+            {
+              "document": {
+                "fields": [
+                  {
+                    "name": "email",
+                    "unique": false,
+                    "vec_input": false
+                  },
+                  {
+                    "name": "bio",
+                    "unique": false,
+                    "vec_input": true
+                  }
+                ],
+                "name": "vec_devs"
+              },
+              "files_processed": 1,
+              "fts_synced": 2,
+              "rows_inserted": 2,
+              "vec_stats": {
+                "errors": [],
+                "failed_chunks": 0,
+                "total_inserted": 2
+              }
+            }"#]],
+    );
 
     server_handle.abort();
     let _ = std::fs::remove_file(&db_path);
@@ -535,23 +1028,25 @@ async fn test_ingest_stream_emits_real_progress_events() {
 
     let raw = String::from_utf8(resp.into_body().collect().await.unwrap().to_bytes().to_vec())
         .expect("utf8 ndjson");
-    let events: Vec<serde_json::Value> = raw
+    let types: Vec<String> = raw
         .lines()
         .filter(|l| !l.trim().is_empty())
-        .map(|l| serde_json::from_str(l).expect("valid ndjson line"))
+        .map(|l| {
+            let v: serde_json::Value = serde_json::from_str(l).expect("valid ndjson line");
+            v["type"].as_str().unwrap_or("<missing>").to_owned()
+        })
         .collect();
-
-    let types: Vec<&str> = events.iter().filter_map(|e| e["type"].as_str()).collect();
-    assert!(types.contains(&"file_processed"), "expected file_processed in {types:?}");
-    assert!(types.contains(&"fts_started"), "expected fts_started in {types:?}");
-    assert!(types.contains(&"fts_completed"), "expected fts_completed in {types:?}");
-    assert!(types.contains(&"vec_started"), "expected vec_started in {types:?}");
-    assert_eq!(
-        types.iter().filter(|&&t| t == "vec_chunk_completed").count(),
-        2,
-        "expected 2 chunk completions for 2 rows with chunk_size=1: {types:?}"
+    check(
+        types.join("\n"),
+        expect![[r#"
+            file_processed
+            fts_started
+            fts_completed
+            vec_started
+            vec_chunk_completed
+            vec_chunk_completed
+            done"#]],
     );
-    assert_eq!(types.last(), Some(&"done"));
 
     server_handle.abort();
     let _ = std::fs::remove_file(&db_path);
@@ -652,14 +1147,41 @@ async fn test_ingest_stream_partial_embedding_failure_still_creates_dataset() {
         .find(|e| e["type"] == "done")
         .expect("expected done event even when one chunk fails");
 
-    let report: IngestReport =
-        serde_json::from_value(done["report"].clone()).expect("valid IngestReport");
-    assert_eq!(report.rows_inserted, 2);
-    assert_eq!(report.fts_synced, Some(2));
-    let vec_stats = report.vec_stats.expect("vec_stats present");
-    assert_eq!(vec_stats.total_inserted, 1);
-    assert_eq!(vec_stats.failed_chunks, 1);
-    assert_eq!(vec_stats.errors.len(), 1);
+    let mut report = done["report"].clone();
+    strip_timings(&mut report);
+    check(
+        serde_json::to_string_pretty(&report)
+            .expect("pretty json")
+            .replace(&addr.to_string(), "127.0.0.1:<PORT>"),
+        expect![[r#"
+            {
+              "document": {
+                "fields": [
+                  {
+                    "name": "email",
+                    "unique": false,
+                    "vec_input": false
+                  },
+                  {
+                    "name": "bio",
+                    "unique": false,
+                    "vec_input": true
+                  }
+                ],
+                "name": "partial_devs"
+              },
+              "files_processed": 1,
+              "fts_synced": 2,
+              "rows_inserted": 2,
+              "vec_stats": {
+                "errors": [
+                  "chunk 1: Request failed: HTTP status client error (400 Bad Request) for url (http://127.0.0.1:<PORT>/v1/embeddings) 400 Bad Request -> {\"error\":\"simulated chunk failure\"}"
+                ],
+                "failed_chunks": 1,
+                "total_inserted": 1
+              }
+            }"#]],
+    );
 
     server_handle.abort();
     let _ = std::fs::remove_file(&db_path);

@@ -179,7 +179,9 @@ fn osc7501_sequences() {
     .with_app("terraform");
     check(
         blocked.format_sequence().escape_debug(),
-        expect![[r#"\u{1b}]7501;state=blocked:kind=permission:app=terraform:msg=QXBwbHkgMyB0byBhZGQsIDEgdG8gY2hhbmdlLCAwIHRvIGRlc3Ryb3k/\u{1b}\\"#]],
+        expect![[
+            r#"\u{1b}]7501;state=blocked:kind=permission:app=terraform:msg=QXBwbHkgMyB0byBhZGQsIDEgdG8gY2hhbmdlLCAwIHRvIGRlc3Ryb3k/\u{1b}\\"#
+        ]],
     );
 
     let working = ProgramStatus::working("Embedding docs (2/4 chunks)")
@@ -187,33 +189,35 @@ fn osc7501_sequences() {
         .with_progress(50);
     check(
         working.format_sequence().escape_debug(),
-        expect![[r#"\u{1b}]7501;state=working:app=gulfi:id=ingest/vec:progress=50:msg=RW1iZWRkaW5nIGRvY3MgKDIvNCBjaHVua3Mp\u{1b}\\"#]],
+        expect![[
+            r#"\u{1b}]7501;state=working:app=gulfi:id=ingest/vec:progress=50:msg=RW1iZWRkaW5nIGRvY3MgKDIvNCBjaHVua3Mp\u{1b}\\"#
+        ]],
     );
 
     let clamped = ProgramStatus::working("Almost done").with_progress(150);
     check(
         clamped.format_sequence().escape_debug(),
-        expect![[r#"\u{1b}]7501;state=working:app=gulfi:progress=100:msg=QWxtb3N0IGRvbmU=\u{1b}\\"#]],
+        expect![[
+            r#"\u{1b}]7501;state=working:app=gulfi:progress=100:msg=QWxtb3N0IGRvbmU=\u{1b}\\"#
+        ]],
     );
 
     check(
-        ProgramStatus::idle("Serving at http://127.0.0.1:3000")
-            .format_sequence()
-            .escape_debug(),
-        expect![[r#"\u{1b}]7501;state=idle:app=gulfi:msg=U2VydmluZyBhdCBodHRwOi8vMTI3LjAuMC4xOjMwMDA=\u{1b}\\"#]],
+        ProgramStatus::idle("Serving at http://127.0.0.1:3000").format_sequence().escape_debug(),
+        expect![[
+            r#"\u{1b}]7501;state=idle:app=gulfi:msg=U2VydmluZyBhdCBodHRwOi8vMTI3LjAuMC4xOjMwMDA=\u{1b}\\"#
+        ]],
     );
 
     check(
-        ProgramStatus::done("Ingested 'articles' (42 rows)")
-            .format_sequence()
-            .escape_debug(),
-        expect![[r#"\u{1b}]7501;state=done:app=gulfi:msg=SW5nZXN0ZWQgJ2FydGljbGVzJyAoNDIgcm93cyk=\u{1b}\\"#]],
+        ProgramStatus::done("Ingested 'articles' (42 rows)").format_sequence().escape_debug(),
+        expect![[
+            r#"\u{1b}]7501;state=done:app=gulfi:msg=SW5nZXN0ZWQgJ2FydGljbGVzJyAoNDIgcm93cyk=\u{1b}\\"#
+        ]],
     );
 
     check(
-        ProgramStatus::error("Ingest failed")
-            .format_sequence()
-            .escape_debug(),
+        ProgramStatus::error("Ingest failed").format_sequence().escape_debug(),
         expect![[r#"\u{1b}]7501;state=error:app=gulfi:msg=SW5nZXN0IGZhaWxlZA==\u{1b}\\"#]],
     );
 

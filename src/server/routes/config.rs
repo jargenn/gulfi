@@ -61,9 +61,7 @@ impl RuntimeConfig {
                 log_level: settings.app_settings.log_level.clone(),
                 open_browser: settings.app_settings.open_browser,
             },
-            database: DatabaseConfigView {
-                path: settings.db_settings.path.display().to_string(),
-            },
+            database: DatabaseConfigView { path: settings.db_settings.path.display().to_string() },
             embedding_provider: EmbeddingProviderConfigView {
                 endpoint_url: settings.embedding_provider.endpoint_url.clone(),
                 model: settings.embedding_provider.model.clone(),

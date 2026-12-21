@@ -1,16 +1,16 @@
 pub mod clierror;
 mod commands;
 pub mod osc7501;
+pub use crate::server::configuration::{get_configuration, get_configuration_from};
 pub use clierror::*;
 pub use commands::*;
-pub use crate::server::configuration::{get_configuration, get_configuration_from};
 mod info;
 pub use info::*;
 
-use clap::{Parser, Subcommand, ValueEnum, crate_version};
-use eyre::Result;
 use crate::ingest::IngestStrategy;
 use crate::server::configuration::Settings;
+use clap::{Parser, Subcommand, ValueEnum, crate_version};
+use eyre::Result;
 use std::{net::IpAddr, path::PathBuf};
 
 #[derive(Parser)]

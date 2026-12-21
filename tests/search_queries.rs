@@ -5,11 +5,12 @@ use axum::{
     body::Body,
     http::{Method, Request, StatusCode},
 };
+use expect_test::{Expect, expect};
+use gulfi::embeddings::EmbeddingClient;
 use gulfi::ingest::{
     DIMENSION, Filetype, IngestOptions, IngestSource, IngestStrategy, MEMORY_DB_PATH, NamedBytes,
     ensure_catalog_table, ingest, open_connection,
 };
-use gulfi::embeddings::EmbeddingClient;
 use gulfi::query::{Filter, FilterOp, Query};
 use gulfi::server::{
     search::{StreamSearch, build_fts_match_expr, execute_search},
@@ -21,15 +22,20 @@ use http_body_util::BodyExt;
 use moka::future::Cache;
 use tower::ServiceExt;
 
+fn check(actual: impl ToString, expect: Expect) {
+    let actual = actual.to_string();
+    expect.assert_eq(&actual);
+}
+
 #[test]
 // gulfi[verify search.fts.escape-and-phrases]
 fn test_fts_match_expr_escaping_and_phrases() {
-    assert_eq!(build_fts_match_expr("rust sqlite"), "\"rust\"* AND \"sqlite\"*");
-    assert_eq!(
+    check(build_fts_match_expr("rust sqlite"), expect![[r#""rust"* AND "sqlite"*"#]]);
+    check(
         build_fts_match_expr(r#""exact phrase" rust"#),
-        "\"exact phrase\" AND \"rust\"*"
+        expect![[r#""exact phrase" AND "rust"*"#]],
     );
-    assert_eq!(build_fts_match_expr(r#"a"b"#), "\"a\"* AND \"b\"");
+    check(build_fts_match_expr(r#"a"b"#), expect![[r#""a"* AND "b""#]]);
 }
 
 #[test]
@@ -346,12 +352,19 @@ async fn test_invalid_filters_json_reports_field_path() {
         .await
         .unwrap();
 
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let status = resp.status();
     let body = String::from_utf8(resp.into_body().collect().await.unwrap().to_bytes().to_vec())
         .expect("utf8 error json");
-    assert!(
-        body.contains("Invalid 'filters' JSON at '[0].op'"),
-        "expected path '[0].op' in error response, got: {body}"
+    let mut err_json: serde_json::Value = serde_json::from_str(&body).expect("valid error json");
+    err_json.as_object_mut().expect("json object").remove("date");
+    check(
+        format!("{status}\n{}", serde_json::to_string_pretty(&err_json).expect("pretty json")),
+        expect![[r#"
+            400 Bad Request
+            {
+              "code": "invalid_input",
+              "err": "Invalid 'filters' JSON at '[0].op': unknown variant `bogus`, expected one of `contains`, `eq`, `neq`, `gt`, `gte`, `lt`, `lte` at line 1 column 30"
+            }"#]],
     );
 
     let _ = std::fs::remove_file(&db_path);

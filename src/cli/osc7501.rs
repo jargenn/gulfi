@@ -57,50 +57,27 @@ pub struct ProgramStatus<'a> {
 
 impl<'a> ProgramStatus<'a> {
     pub const fn new(state: ProgramState) -> Self {
-        Self {
-            state,
-            app: Some(DEFAULT_APP),
-            id: None,
-            kind: None,
-            progress: None,
-            msg: None,
-        }
+        Self { state, app: Some(DEFAULT_APP), id: None, kind: None, progress: None, msg: None }
     }
 
     pub const fn idle(msg: &'a str) -> Self {
-        Self {
-            msg: Some(msg),
-            ..Self::new(ProgramState::Idle)
-        }
+        Self { msg: Some(msg), ..Self::new(ProgramState::Idle) }
     }
 
     pub const fn working(msg: &'a str) -> Self {
-        Self {
-            msg: Some(msg),
-            ..Self::new(ProgramState::Working)
-        }
+        Self { msg: Some(msg), ..Self::new(ProgramState::Working) }
     }
 
     pub const fn blocked(kind: BlockedKind, msg: &'a str) -> Self {
-        Self {
-            kind: Some(kind),
-            msg: Some(msg),
-            ..Self::new(ProgramState::Blocked)
-        }
+        Self { kind: Some(kind), msg: Some(msg), ..Self::new(ProgramState::Blocked) }
     }
 
     pub const fn done(msg: &'a str) -> Self {
-        Self {
-            msg: Some(msg),
-            ..Self::new(ProgramState::Done)
-        }
+        Self { msg: Some(msg), ..Self::new(ProgramState::Done) }
     }
 
     pub const fn error(msg: &'a str) -> Self {
-        Self {
-            msg: Some(msg),
-            ..Self::new(ProgramState::Error)
-        }
+        Self { msg: Some(msg), ..Self::new(ProgramState::Error) }
     }
 
     pub const fn clear() -> Self {

@@ -110,14 +110,15 @@ async fn prepare_search(
         _ => Vec::new(),
     };
 
-    let mut query = if !structured_filters.is_empty() && !params.search_str.trim().starts_with("query:") {
-        Query::from_raw(&params.search_str, structured_filters).map_err(HttpError::from)?
-    } else {
-        let mut parsed =
-            Query::parse(&format!("query: {}", params.search_str)).map_err(HttpError::from)?;
-        parsed.merge_filters(structured_filters).map_err(HttpError::from)?;
-        parsed
-    };
+    let mut query =
+        if !structured_filters.is_empty() && !params.search_str.trim().starts_with("query:") {
+            Query::from_raw(&params.search_str, structured_filters).map_err(HttpError::from)?
+        } else {
+            let mut parsed =
+                Query::parse(&format!("query: {}", params.search_str)).map_err(HttpError::from)?;
+            parsed.merge_filters(structured_filters).map_err(HttpError::from)?;
+            parsed
+        };
 
     validate_and_canonicalize_constraints(&document, &mut query)?;
 
@@ -279,7 +280,8 @@ pub fn build_fts_query(search: &StreamSearch) -> (String, Vec<(String, SqlParam)
     params.push((":limit".to_owned(), SqlParam::Int(search.limit)));
 
     let where_clause = format!("where {}", conditions.join(" and "));
-    let sql = format!("{select_clause} {where_clause} order by fts_{doc_name}.rank asc limit :limit");
+    let sql =
+        format!("{select_clause} {where_clause} order by fts_{doc_name}.rank asc limit :limit");
 
     (sql, params)
 }
@@ -421,11 +423,11 @@ fn execute_rrf_search(
         let mut stmt = conn.prepare(&fetch_sql).map_err(|e| HttpError::Internal {
             err: format!("Failed to prepare row fetch query for '{doc_name}': {e}"),
         })?;
-        let mut rows = stmt
-            .query(rusqlite::params_from_iter(id_params.iter()))
-            .map_err(|e| HttpError::Internal {
+        let mut rows = stmt.query(rusqlite::params_from_iter(id_params.iter())).map_err(|e| {
+            HttpError::Internal {
                 err: format!("Failed to execute row fetch query for '{doc_name}': {e}"),
-            })?;
+            }
+        })?;
         while let Some(row) = rows.next().map_err(|e| HttpError::Internal {
             err: format!("Failed to read fetched row for '{doc_name}': {e}"),
         })? {
@@ -501,7 +503,12 @@ fn build_conditions(
     (conditions, params)
 }
 
-fn range_condition(qualified_col: &str, op: &str, param_name: &str, raw_value: &str) -> (String, SqlParam) {
+fn range_condition(
+    qualified_col: &str,
+    op: &str,
+    param_name: &str,
+    raw_value: &str,
+) -> (String, SqlParam) {
     if let Ok(num) = raw_value.trim().parse::<f64>() {
         (format!("CAST({qualified_col} AS REAL) {op} {param_name}"), SqlParam::Float(num))
     } else {
@@ -539,9 +546,7 @@ fn validate_and_canonicalize_constraints(
     let mut canonical: BTreeMap<String, Vec<Constraint>> = BTreeMap::new();
 
     for (raw_field, values) in constraints {
-        if let Some(matched) =
-            valid_fields.iter().find(|f| f.eq_ignore_ascii_case(&raw_field))
-        {
+        if let Some(matched) = valid_fields.iter().find(|f| f.eq_ignore_ascii_case(&raw_field)) {
             canonical.entry(matched.clone()).or_default().extend(values);
         } else {
             invalid_fields.push(raw_field);

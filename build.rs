@@ -47,13 +47,11 @@ fn detect_linker(target: &str, cc_bin: &str) -> String {
     }
 
     // 2. Check CARGO_TARGET_<UPPER_TARGET>_LINKER
-    let target_env = format!(
-        "CARGO_TARGET_{}_LINKER",
-        target.to_ascii_uppercase().replace('-', "_")
-    );
+    let target_env =
+        format!("CARGO_TARGET_{}_LINKER", target.to_ascii_uppercase().replace('-', "_"));
     if let Ok(linker) = std::env::var(&target_env) {
-        if let Some(ver) = first_line(&linker, &["-Wl,--version"])
-            .or_else(|| first_line(&linker, &["--version"]))
+        if let Some(ver) =
+            first_line(&linker, &["-Wl,--version"]).or_else(|| first_line(&linker, &["--version"]))
         {
             return ver;
         }
@@ -72,9 +70,5 @@ fn first_line(program: &str, args: &[&str]) -> Option<String> {
         return None;
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    stdout
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(str::to_owned)
+    stdout.lines().map(str::trim).find(|line| !line.is_empty()).map(str::to_owned)
 }

@@ -1,13 +1,13 @@
+use crate::query::ParsingError;
 use axum::{
     Json,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use color_eyre::Report;
-use crate::query::ParsingError;
 use serde_json::json;
 use std::fmt;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tracing::{error, warn};
 
 use crate::server::startup::CacheError;
@@ -84,9 +84,7 @@ impl HttpError {
                 "valid_fields": valid_fields,
                 "invalid_fields": invalid_fields,
             })),
-            HttpError::Parsing(ParsingError::InvalidToken(tok)) => {
-                Some(json!({ "token": tok }))
-            }
+            HttpError::Parsing(ParsingError::InvalidToken(tok)) => Some(json!({ "token": tok })),
             HttpError::Parsing(ParsingError::MissingValue(c) | ParsingError::MissingKey(c)) => {
                 Some(json!({ "token": c.to_string() }))
             }
@@ -127,11 +125,10 @@ impl IntoResponse for HttpError {
                 Json(json!({ "code": code, "msg": msg, "err": msg, "date": date })),
             )
                 .into_response(),
-            HttpError::InvalidInput { msg } => (
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "code": code, "err": msg, "date": date })),
-            )
-                .into_response(),
+            HttpError::InvalidInput { msg } => {
+                (StatusCode::BAD_REQUEST, Json(json!({ "code": code, "err": msg, "date": date })))
+                    .into_response()
+            }
 
             HttpError::AuthError { msg, err } => (
                 StatusCode::BAD_REQUEST,

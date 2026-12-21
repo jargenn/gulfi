@@ -62,9 +62,7 @@ pub fn start_server(
         Some(&configuration.app_settings.log_file),
     );
     init_subscriber(subscriber);
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
     ProgramStatus::working("Starting server...").emit();
 

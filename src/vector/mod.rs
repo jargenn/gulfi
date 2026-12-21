@@ -202,9 +202,7 @@ impl PartialOrd for HeapItem {
 
 impl Ord for HeapItem {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.distance
-            .total_cmp(&other.distance)
-            .then_with(|| self.row_id.cmp(&other.row_id))
+        self.distance.total_cmp(&other.distance).then_with(|| self.row_id.cmp(&other.row_id))
     }
 }
 
@@ -246,13 +244,11 @@ pub fn search_top_k(
 
     let mut heap: BinaryHeap<HeapItem> = BinaryHeap::with_capacity(k + 1);
 
-    while let Some(row) = rows
-        .next()
-        .wrap_err_with(|| format!("Failed to read next row from 'vec_{doc_name}'"))?
+    while let Some(row) =
+        rows.next().wrap_err_with(|| format!("Failed to read next row from 'vec_{doc_name}'"))?
     {
-        let row_id: i64 = row
-            .get(0)
-            .wrap_err_with(|| format!("Failed to read row_id from 'vec_{doc_name}'"))?;
+        let row_id: i64 =
+            row.get(0).wrap_err_with(|| format!("Failed to read row_id from 'vec_{doc_name}'"))?;
         let blob = match row.get_ref(1).wrap_err_with(|| {
             format!("Failed to read embedding blob for row {row_id} in 'vec_{doc_name}'")
         })? {
@@ -364,9 +360,8 @@ mod tests {
         // Pre-filtered top-1 for city = 'Cordoba': must skip row 1 and return row 3
         let city = "Cordoba".to_owned();
         let params: [(&str, &dyn ToSql); 1] = [(":city", &city)];
-        let filtered =
-            search_top_k(&conn, "docs", &v1, 1, Some("docs.city = :city"), &params)
-                .expect("filtered");
+        let filtered = search_top_k(&conn, "docs", &v1, 1, Some("docs.city = :city"), &params)
+            .expect("filtered");
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].row_id, 3);
         assert_eq!(filtered[0].rank_number, 1);

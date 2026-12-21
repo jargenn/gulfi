@@ -7,9 +7,7 @@ use std::path::{Path, PathBuf};
 use eyre::{Result, bail, eyre};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::ingest::reader::profile::{
-    ColumnType, DEFAULT_PROFILE_SAMPLE_ROWS, inspect_inputs,
-};
+use crate::ingest::reader::profile::{ColumnType, DEFAULT_PROFILE_SAMPLE_ROWS, inspect_inputs};
 use crate::ingest::sqlite::validate_sql_identifier;
 
 const RESERVED_COLUMNS: &[&str] = &["_gulfi_id", "_gulfi_vec_input"];
@@ -247,8 +245,7 @@ pub fn infer_document_from_inputs(
             .map(|c| c.name.clone())
     };
 
-    let auto_embed =
-        embed_cols.len() == 1 && embed_cols[0].trim().eq_ignore_ascii_case("auto");
+    let auto_embed = embed_cols.len() == 1 && embed_cols[0].trim().eq_ignore_ascii_case("auto");
 
     let embed_set: HashSet<String> = if auto_embed {
         let suggested: HashSet<String> =
@@ -341,12 +338,7 @@ pub fn infer_document_from_inputs(
             let is_embed = embed_set.contains(&col.name);
             let is_unique = unique_set.contains(&col.name);
             let raw_name = if col.raw_name != col.name { Some(col.raw_name) } else { None };
-            Field {
-                name: col.name,
-                raw_name,
-                vec_input: is_embed,
-                unique: is_unique,
-            }
+            Field { name: col.name, raw_name, vec_input: is_embed, unique: is_unique }
         })
         .collect();
 
