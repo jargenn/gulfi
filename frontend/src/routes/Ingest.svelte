@@ -928,7 +928,7 @@ function onFileInputChange(event: Event) {
 .warn-detail {
 	display: block;
 	margin-top: 0.35rem;
-	font-family: "Roboto Mono", monospace;
+	font-family: var(--font-mono);
 	font-size: 0.78rem;
 	word-break: break-word;
 }

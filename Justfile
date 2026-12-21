@@ -14,7 +14,7 @@ hack:
     cargo hack check --feature-powerset --no-dev-deps --exclude-no-default-features 
 
 check:
-    cargo clippy --locked -- -D warnings -D clippy::unwrap_used 
+    cargo clippy --workspace --all-targets --all-features --locked -- -D warnings -D clippy::unwrap_used -D clippy::pedantic
 
 test:
     cargo nextest r --locked --all-features --all-targets --profile ci

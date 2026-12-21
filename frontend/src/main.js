@@ -4,11 +4,11 @@ import App from "./App.svelte";
 
 const target = document.getElementById("app");
 if (!target) {
-	throw new Error("Missing #app root element");
+  throw new Error("Missing #app root element");
 }
 
 const app = mount(App, {
-	target,
+  target,
 });
 
 export default app;

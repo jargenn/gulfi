@@ -467,7 +467,7 @@ function handleRowKeydown(event: KeyboardEvent, localIdx: number) {
     }
 
     .col-vis-chip {
-        font-family: "Roboto Mono", monospace;
+        font-family: var(--font-mono);
         font-size: 0.74rem;
         padding: 0.14rem 0.5rem;
         border-radius: 999px;

@@ -223,7 +223,7 @@ onDestroy(destroy);
 }
 
 .kv-row code {
-	font-family: "Roboto Mono", monospace;
+	font-family: var(--font-mono);
 	font-size: 0.82rem;
 	background: var(--my-light-gray);
 	padding: 0.15rem 0.45rem;

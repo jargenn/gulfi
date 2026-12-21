@@ -1,22 +1,22 @@
 {
-	"name": "apap",
-	"private": true,
-	"version": "0.0.0",
-	"type": "module",
-	"scripts": {
-		"dev": "vp dev",
-		"build": "vp build",
-		"preview": "vp preview",
-		"check": "vp check",
-		"typecheck": "tsrs -p jsconfig.json --noEmit"
-	},
-	"devDependencies": {
-		"@sveltejs/vite-plugin-svelte": "^7.3.3",
-		"svelte": "^5.46.4",
-		"tsrs": "7.1.0-rc.5",
-		"vite-plus": "^1.11.1"
-	},
-	"dependencies": {
-		"@dvcol/svelte-simple-router": "^1.11.0"
-	}
+  "name": "apap",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "preview": "vp preview",
+    "check": "vp check",
+    "typecheck": "tsrs -p jsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@dvcol/svelte-simple-router": "^1.11.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "svelte": "^5.46.4",
+    "tsrs": "7.1.0-rc.5",
+    "vite-plus": "^1.11.1"
+  }
 }

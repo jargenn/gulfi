@@ -15,8 +15,11 @@ pub static ASSETS: Dir = include_dir!("$CARGO_MANIFEST_DIR/static");
 pub async fn serve_assets(uri: Uri) -> impl IntoResponse {
     let path = uri.path();
 
-    let file_path = if path.starts_with("/assets/") {
-        &format!("assets{}", path.trim_start_matches("/assets"))
+    let trimmed = path.trim_start_matches('/');
+    let file_path = if (!trimmed.is_empty() && ASSETS.get_file(trimmed).is_some())
+        || path.starts_with("/assets/")
+    {
+        trimmed
     } else {
         "index.html"
     };

@@ -509,7 +509,7 @@ function handleSubmit(event: SubmitEvent) {
     }
 
     .field-chip {
-        font-family: "Roboto Mono", monospace;
+        font-family: var(--font-mono);
         font-size: 0.75rem;
         padding: 0.15rem 0.48rem;
         border-radius: 999px;

@@ -82,7 +82,7 @@ export const date = "";
         margin-bottom: 1.5rem;
         text-align: left;
         color: var(--text-color);
-        font-family: monospace;
+        font-family: var(--font-mono);
         font-size: 0.875rem;
         white-space: pre-wrap;
         overflow-x: auto;
