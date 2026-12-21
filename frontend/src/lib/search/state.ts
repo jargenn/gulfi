@@ -13,11 +13,34 @@ const DEFAULT_HIDDEN_COLUMNS = new Set([
   "match_type",
 ]);
 
+export interface SearchSource {
+  query: string;
+  strategy: SearchStrategy;
+  peso_fts: number;
+  peso_semantic: number;
+  neighbors: number;
+}
+
+export interface SavedSearchSelection {
+  query: string;
+  strategy: SearchStrategy;
+  peso_fts: number;
+  peso_semantic: number;
+  neighbors: number;
+  columns: string[];
+  rows: string[][];
+}
+
 export interface SearchModel {
   doc: string | null;
   hasVectors: boolean;
   query: string;
   strategy: SearchStrategy;
+  lastExecutedQuery: string;
+  lastExecutedStrategy: SearchStrategy;
+  lastExecutedPesoFts: number;
+  lastExecutedPesoSemantic: number;
+  lastExecutedK: number;
   k: number;
   limit: number | null;
   pesoFts: number;
@@ -39,6 +62,7 @@ export interface SearchModel {
   selectedColumns: number[];
   selectedRows: number[];
   lastSelectedRow: number | null;
+  accumulatedSelections: SavedSearchSelection[];
   favoritePromptOpen: boolean;
   favoriteNameDraft: string;
   favoriteSaved: boolean;
@@ -46,6 +70,7 @@ export interface SearchModel {
 
 export type SearchMsg =
   | { type: "DOCUMENT_CHANGED"; doc: string | null; hasVectors?: boolean }
+  | { type: "HYDRATE_URL_PARAMS"; urlSearch: string }
   | { type: "SET_QUERY"; query: string }
   | { type: "SELECT_HISTORY_QUERY"; query: string }
   | { type: "INSERT_FILTER_CHIP"; field: string }
@@ -92,8 +117,7 @@ export type SearchCmd =
       doc: string;
       nombre: string;
       data: string[];
-      query: string;
-      strategy: SearchStrategy;
+      busquedas: SearchSource[];
     };
 
 // ui[impl search.cells.strip-and-truncate]
@@ -140,8 +164,12 @@ export function escapeCsvCell(value: string): string {
 export interface ExportSelection {
   colIndices: number[];
   rowIndices: number[];
+  totalRowCount: number;
+  columnCount: number;
+  searchCount: number;
   csv: string;
   flatValues: string[];
+  busquedas: SearchSource[];
   weightLabel: string;
 }
 
@@ -172,17 +200,15 @@ export function visibleColumnIndices(model: SearchModel): number[] {
   return effectiveColumnOrder(model).filter((idx) => !model.hiddenColumnIndices.includes(idx));
 }
 
-export function buildExportSelection(model: SearchModel): ExportSelection {
+function snapshotCurrentSelection(model: SearchModel): {
+  colIndices: number[];
+  rowIndices: number[];
+  batch: SavedSearchSelection | null;
+} {
   const hasCols = model.selectedColumns.length > 0;
   const hasRows = model.selectedRows.length > 0;
-  if (!hasCols && !hasRows) {
-    return {
-      colIndices: [],
-      rowIndices: [],
-      csv: "",
-      flatValues: [],
-      weightLabel: "0 KB",
-    };
+  if ((!hasCols && !hasRows) || model.rows.length === 0) {
+    return { colIndices: [], rowIndices: [], batch: null };
   }
 
   const order = effectiveColumnOrder(model);
@@ -193,26 +219,116 @@ export function buildExportSelection(model: SearchModel): ExportSelection {
     ? [...model.selectedRows].sort((a, b) => a - b)
     : model.rows.map((_, idx) => idx);
 
-  const headerLine =
-    colIndices.length > 1
-      ? [colIndices.map((c) => escapeCsvCell(model.columns[c] ?? "")).join(",")]
-      : [];
+  if (colIndices.length === 0 || rowIndices.length === 0) {
+    return { colIndices: [], rowIndices: [], batch: null };
+  }
 
-  const dataLines: string[] = [];
-  const flatValues: string[] = [];
+  const columns = colIndices.map((c) => model.columns[c] ?? "");
+  const rows: string[][] = [];
   for (const r of rowIndices) {
     const row = model.rows[r];
     if (!row) continue;
-    const cells = colIndices.map((c) => stripHtml(row[c] ?? ""));
-    dataLines.push(cells.map(escapeCsvCell).join(","));
-    flatValues.push(cells.length === 1 ? cells[0] : cells.join(" | "));
+    rows.push(colIndices.map((c) => stripHtml(row[c] ?? "")));
+  }
+
+  if (rows.length === 0) {
+    return { colIndices: [], rowIndices: [], batch: null };
+  }
+
+  const useExecuted = Boolean(model.lastExecutedQuery);
+  return {
+    colIndices,
+    rowIndices,
+    batch: {
+      query: useExecuted ? model.lastExecutedQuery : model.query,
+      strategy: useExecuted ? model.lastExecutedStrategy : model.strategy,
+      peso_fts: useExecuted ? model.lastExecutedPesoFts : model.pesoFts,
+      peso_semantic: useExecuted ? model.lastExecutedPesoSemantic : model.pesoSemantic,
+      neighbors: useExecuted ? model.lastExecutedK : model.k,
+      columns,
+      rows,
+    },
+  };
+}
+
+// ui[impl search.selection.persist-across-queries]
+export function buildExportSelection(model: SearchModel): ExportSelection {
+  const current = snapshotCurrentSelection(model);
+  const batches: SavedSearchSelection[] = current.batch
+    ? [...model.accumulatedSelections, current.batch]
+    : [...model.accumulatedSelections];
+
+  if (batches.length === 0) {
+    return {
+      colIndices: [],
+      rowIndices: [],
+      totalRowCount: 0,
+      columnCount: 0,
+      searchCount: 0,
+      csv: "",
+      flatValues: [],
+      busquedas: [],
+      weightLabel: "0 KB",
+    };
+  }
+
+  const unifiedColumns: string[] = [];
+  for (const batch of batches) {
+    for (const col of batch.columns) {
+      if (!unifiedColumns.includes(col)) {
+        unifiedColumns.push(col);
+      }
+    }
+  }
+
+  const headerLine = unifiedColumns.length > 1 ? [unifiedColumns.map(escapeCsvCell).join(",")] : [];
+
+  const dataLines: string[] = [];
+  const flatValues: string[] = [];
+  const busquedas: SearchSource[] = [];
+  const seenSources = new Set<string>();
+
+  for (const batch of batches) {
+    const sourceKey = `${batch.strategy}:${batch.query}:${batch.neighbors}:${batch.peso_fts}:${batch.peso_semantic}`;
+    if (!seenSources.has(sourceKey)) {
+      seenSources.add(sourceKey);
+      busquedas.push({
+        query: batch.query,
+        strategy: batch.strategy,
+        peso_fts: batch.peso_fts,
+        peso_semantic: batch.peso_semantic,
+        neighbors: batch.neighbors,
+      });
+    }
+
+    const colMap = new Map<string, number>();
+    batch.columns.forEach((col, idx) => colMap.set(col, idx));
+
+    for (const row of batch.rows) {
+      const aligned = unifiedColumns.map((col) => {
+        const idx = colMap.get(col);
+        return idx !== undefined ? (row[idx] ?? "") : "";
+      });
+      dataLines.push(aligned.map(escapeCsvCell).join(","));
+      flatValues.push(aligned.length === 1 ? aligned[0] : aligned.join(" | "));
+    }
   }
 
   const csv = [...headerLine, ...dataLines].join("\n");
   const bytes = new TextEncoder().encode(csv).length;
   const weightLabel = `${(bytes / 1024).toFixed(2)} KB`;
 
-  return { colIndices, rowIndices, csv, flatValues, weightLabel };
+  return {
+    colIndices: current.colIndices,
+    rowIndices: current.rowIndices,
+    totalRowCount: dataLines.length,
+    columnCount: unifiedColumns.length,
+    searchCount: busquedas.length,
+    csv,
+    flatValues,
+    busquedas,
+    weightLabel,
+  };
 }
 
 export function buildSearchParams(model: SearchModel): URLSearchParams {
@@ -261,6 +377,11 @@ export function initSearch(
     hasVectors,
     query: params.get("query") || "",
     strategy,
+    lastExecutedQuery: "",
+    lastExecutedStrategy: strategy,
+    lastExecutedPesoFts: pesoFts,
+    lastExecutedPesoSemantic: pesoSemantic,
+    lastExecutedK: Number(params.get("neighbors")) || Number(params.get("k")) || 1000,
     k: Number(params.get("neighbors")) || Number(params.get("k")) || 1000,
     limit,
     pesoFts,
@@ -282,6 +403,7 @@ export function initSearch(
     selectedColumns: [],
     selectedRows: [],
     lastSelectedRow: null,
+    accumulatedSelections: [],
     favoritePromptOpen: false,
     favoriteNameDraft: "",
     favoriteSaved: false,
@@ -297,12 +419,40 @@ export function updateSearch(
       const hasVectors = msg.hasVectors ?? model.hasVectors;
       const strategy =
         !hasVectors && model.strategy === "ReciprocalRankFusion" ? "Fts" : model.strategy;
+      const docChanged = msg.doc !== model.doc;
       return noCmd({
         ...model,
         doc: msg.doc,
         hasVectors,
         strategy,
-        columnOrder: msg.doc !== model.doc ? [] : model.columnOrder,
+        columnOrder: docChanged ? [] : model.columnOrder,
+        accumulatedSelections: docChanged ? [] : model.accumulatedSelections,
+        selectedColumns: docChanged ? [] : model.selectedColumns,
+        selectedRows: docChanged ? [] : model.selectedRows,
+        lastSelectedRow: docChanged ? null : model.lastSelectedRow,
+      });
+    }
+
+    case "HYDRATE_URL_PARAMS": {
+      const params = new URLSearchParams(msg.urlSearch);
+      const query = params.get("query");
+      if (!query) return noCmd(model);
+      const rawStrategy = params.get("strategy");
+      const strategy: SearchStrategy =
+        rawStrategy === "ReciprocalRankFusion" && model.hasVectors ? "ReciprocalRankFusion" : "Fts";
+      const pesoFts = Number(params.get("peso_fts")) || model.pesoFts;
+      const pesoSemantic = Number(params.get("peso_semantic")) || 100 - pesoFts;
+      const k = Number(params.get("neighbors")) || Number(params.get("k")) || model.k;
+      const rawLimit = Number(params.get("limit"));
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : model.limit;
+      return noCmd({
+        ...model,
+        query,
+        strategy,
+        k,
+        limit,
+        pesoFts,
+        pesoSemantic,
       });
     }
 
@@ -348,8 +498,17 @@ export function updateSearch(
 
     case "SEARCH_SUBMITTED": {
       if (!model.query.trim()) return noCmd(model);
+      const committed = snapshotCurrentSelection(model).batch;
+      const accumulatedSelections = committed
+        ? [...model.accumulatedSelections, committed]
+        : model.accumulatedSelections;
       const next: SearchModel = {
         ...model,
+        lastExecutedQuery: model.query,
+        lastExecutedStrategy: model.strategy,
+        lastExecutedPesoFts: model.pesoFts,
+        lastExecutedPesoSemantic: model.pesoSemantic,
+        lastExecutedK: model.k,
         isLoading: true,
         hasSearched: true,
         startedAt: msg.now ?? Date.now(),
@@ -365,6 +524,7 @@ export function updateSearch(
         selectedColumns: [],
         selectedRows: [],
         lastSelectedRow: null,
+        accumulatedSelections,
         favoritePromptOpen: false,
         favoriteNameDraft: "",
         favoriteSaved: false,
@@ -556,6 +716,7 @@ export function updateSearch(
         selectedColumns: [],
         selectedRows: [],
         lastSelectedRow: null,
+        accumulatedSelections: [],
         favoritePromptOpen: false,
         favoriteNameDraft: "",
         favoriteSaved: false,
@@ -563,7 +724,7 @@ export function updateSearch(
 
     case "DOWNLOAD_CSV_REQUESTED": {
       const exported = buildExportSelection(model);
-      if (exported.rowIndices.length === 0) return noCmd(model);
+      if (exported.totalRowCount === 0) return noCmd(model);
       const dateStamp = new Date().toLocaleDateString("es-AR").replace(/\//g, "");
       const filename = `busqueda_${model.query.replace(/\s+/g, "_")}_${dateStamp}.csv`;
       return withCmd(
@@ -572,6 +733,7 @@ export function updateSearch(
           selectedColumns: [],
           selectedRows: [],
           lastSelectedRow: null,
+          accumulatedSelections: [],
         },
         {
           type: "DOWNLOAD_CSV",
@@ -619,8 +781,7 @@ export function updateSearch(
           doc: model.doc,
           nombre: sanitized,
           data: exported.flatValues,
-          query: model.query,
-          strategy: model.strategy,
+          busquedas: exported.busquedas,
         },
       );
     }

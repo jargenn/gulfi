@@ -195,8 +195,15 @@ describe("search TEA update", () => {
         doc: "candidates",
         nombre: "rust_devs",
         data: ["a@b.com"],
-        query: "rust",
-        strategy: "Fts",
+        busquedas: [
+          {
+            query: "rust",
+            strategy: "Fts",
+            peso_fts: 50,
+            peso_semantic: 50,
+            neighbors: 1000,
+          },
+        ],
       },
     ]);
 
@@ -321,5 +328,114 @@ describe("search TEA update", () => {
     expect(model.page).toBe(0);
     expect(totalPages(model)).toBe(2);
     expect(pageRows(model)).toHaveLength(25);
+  });
+
+  // ui[verify search.selection.persist-across-queries]
+  it("persists and aggregates selected column data across searches for CSV export and favorites", () => {
+    let [model, cmds] = initSearch("candidates", "", true);
+
+    // Search #1: Fts for "rust", select email column
+    [model] = updateSearch(model, { type: "SET_QUERY", query: "rust" });
+    [model] = updateSearch(model, { type: "SEARCH_SUBMITTED", now: 10 });
+    [model] = updateSearch(model, {
+      type: "SEARCH_SUCCEEDED",
+      columns: ["email", "bio"],
+      rows: [
+        ["a@x.com", "Rust dev"],
+        ["b@x.com", "Systems"],
+      ],
+      now: 20,
+    });
+    [model] = updateSearch(model, { type: "TOGGLE_COLUMN", columnIndex: 0 });
+
+    // Search #2: switch to hybrid and search "python" -> previous selection is preserved
+    [model] = updateSearch(model, {
+      type: "SET_STRATEGY",
+      strategy: "ReciprocalRankFusion",
+    });
+    [model] = updateSearch(model, { type: "SET_QUERY", query: "python" });
+    [model] = updateSearch(model, { type: "SEARCH_SUBMITTED", now: 30 });
+    expect(model.accumulatedSelections).toHaveLength(1);
+    expect(buildExportSelection(model).totalRowCount).toBe(2);
+
+    [model] = updateSearch(model, {
+      type: "SEARCH_SUCCEEDED",
+      columns: ["email", "bio"],
+      rows: [["c@x.com", "Python ML"]],
+      now: 40,
+    });
+    [model] = updateSearch(model, { type: "TOGGLE_COLUMN", columnIndex: 0 });
+
+    // Combined export includes both searches
+    const exported = buildExportSelection(model);
+    expect(exported.totalRowCount).toBe(3);
+    expect(exported.searchCount).toBe(2);
+    expect(exported.csv).toBe("a@x.com\nb@x.com\nc@x.com");
+    expect(exported.flatValues).toEqual(["a@x.com", "b@x.com", "c@x.com"]);
+    expect(exported.busquedas).toEqual([
+      {
+        query: "rust",
+        strategy: "Fts",
+        peso_fts: 50,
+        peso_semantic: 50,
+        neighbors: 1000,
+      },
+      {
+        query: "python",
+        strategy: "ReciprocalRankFusion",
+        peso_fts: 50,
+        peso_semantic: 50,
+        neighbors: 1000,
+      },
+    ]);
+
+    // Saving as favorite sends all aggregated data and both queries
+    [model] = updateSearch(model, { type: "SAVE_FAVORITE_REQUESTED" });
+    [model] = updateSearch(model, { type: "SET_FAVORITE_NAME", name: "devs" });
+    [model, cmds] = updateSearch(model, { type: "SAVE_FAVORITE_CONFIRMED" });
+    expect(cmds).toEqual([
+      {
+        type: "SAVE_FAVORITE",
+        doc: "candidates",
+        nombre: "devs",
+        data: ["a@x.com", "b@x.com", "c@x.com"],
+        busquedas: [
+          {
+            query: "rust",
+            strategy: "Fts",
+            peso_fts: 50,
+            peso_semantic: 50,
+            neighbors: 1000,
+          },
+          {
+            query: "python",
+            strategy: "ReciprocalRankFusion",
+            peso_fts: 50,
+            peso_semantic: 50,
+            neighbors: 1000,
+          },
+        ],
+      },
+    ]);
+
+    // Exporting CSV clears accumulated and current selections
+    [model, cmds] = updateSearch(model, { type: "DOWNLOAD_CSV_REQUESTED" });
+    expect(cmds[0]).toMatchObject({
+      type: "DOWNLOAD_CSV",
+      csv: "a@x.com\nb@x.com\nc@x.com",
+    });
+    expect(model.accumulatedSelections).toEqual([]);
+    expect(buildExportSelection(model).totalRowCount).toBe(0);
+
+    // Switching dataset clears accumulated selections
+    [model] = updateSearch(model, { type: "TOGGLE_COLUMN", columnIndex: 0 });
+    [model] = updateSearch(model, { type: "SEARCH_SUBMITTED", now: 50 });
+    expect(model.accumulatedSelections).toHaveLength(1);
+    [model] = updateSearch(model, {
+      type: "DOCUMENT_CHANGED",
+      doc: "other_dataset",
+      hasVectors: false,
+    });
+    expect(model.accumulatedSelections).toEqual([]);
   });
 });

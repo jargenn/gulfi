@@ -27,14 +27,15 @@ const showHybridControls = $derived(
 const visibleRows = $derived(pageRows($model));
 const pageCount = $derived(totalPages($model));
 const exportSelection = $derived(buildExportSelection($model));
-const downloadDisabled = $derived(exportSelection.rowIndices.length === 0);
+const downloadDisabled = $derived(exportSelection.totalRowCount === 0);
 const exportBadge = $derived.by(() => {
 	if (downloadDisabled) return "";
-	const colPart =
-		$model.selectedColumns.length > 0
-			? `${exportSelection.colIndices.length}c`
-			: "todas";
-	return `${exportSelection.rowIndices.length}f · ${colPart} · ${exportSelection.weightLabel}`;
+	const colPart = `${exportSelection.columnCount}c`;
+	const searchPart =
+		exportSelection.searchCount > 1
+			? ` · ${exportSelection.searchCount}b`
+			: "";
+	return `${exportSelection.totalRowCount}f · ${colPart}${searchPart} · ${exportSelection.weightLabel}`;
 });
 const inspectedRow = $derived(
 	$model.inspectedRowIndex !== null

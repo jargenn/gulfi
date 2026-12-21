@@ -72,6 +72,7 @@ pub fn setup_base_tables(conn: &Connection) -> Result<()> {
             doc text,
             busquedas text,
             tipos text,
+            detalles text,
             timestamp datetime default current_timestamp
         );
 
@@ -99,6 +100,21 @@ pub fn setup_base_tables(conn: &Connection) -> Result<()> {
         end;",
     )?;
 
+    ensure_favoritos_details_column(conn)?;
+
+    Ok(())
+}
+
+fn ensure_favoritos_details_column(conn: &Connection) -> Result<()> {
+    let mut stmt = conn.prepare("pragma table_info(favoritos)")?;
+    let has_detalles = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(std::result::Result::ok)
+        .any(|col| col == "detalles");
+
+    if !has_detalles {
+        conn.execute("alter table favoritos add column detalles text", [])?;
+    }
     Ok(())
 }
 

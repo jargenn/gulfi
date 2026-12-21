@@ -6,9 +6,11 @@ import { getBgColor } from "./utils";
 
 let {
 	items,
+	isLoading = false,
 	onDelete,
 }: {
 	items: History[];
+	isLoading?: boolean;
 	onDelete: (id: number, query: string) => void;
 } = $props();
 
@@ -65,7 +67,9 @@ function semanticPercent(item: History): number {
 }
 </script>
 
-{#if items.length > 0}
+{#if isLoading && items.length === 0}
+	<div class="history-workspace" aria-busy="true"></div>
+{:else if items.length > 0}
 	<div class="history-workspace">
 		<header class="history-header-bar">
 			<div class="header-left">

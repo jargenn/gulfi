@@ -10,6 +10,7 @@ onDestroy(destroy);
 <main class="history-route">
 	<HistoryList
 		items={$model.items}
+		isLoading={$model.isLoading}
 		onDelete={(id, query) => dispatch({ type: "DELETE_REQUESTED", id, query })}
 	/>
 </main>

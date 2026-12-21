@@ -34,6 +34,12 @@ Column reordering MUST preserve row immutability, persist column order across
 subsequent searches, and apply the active column order when exporting CSV
 (whole columns, handpicked rows, or combined subsets).
 
+ui[search.selection.persist-across-queries]
+Selected column and row data MUST be preserved and aggregated across subsequent
+searches on the same dataset so users can export combined CSV results or save
+multi-search favorites, and MUST clear when switching datasets, exporting, or
+resetting selection.
+
 ## Filters, Cells & Inline Favorites
 
 ui[search.filters.append-chips]

@@ -133,10 +133,19 @@ pub async fn delete_historial(
     State(app): State<ServerState>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Result<StatusCode, HttpError> {
-    let Some(query) = params.get("query").cloned() else {
-        return Err(HttpError::from_report(&eyre!("No se encuentra el parametro 'query'.")));
-    };
-    debug!(?query);
+    let id = params
+        .get("id")
+        .map(|raw| {
+            raw.parse::<i64>()
+                .map_err(|_| HttpError::from_report(&eyre!("El parametro 'id' no es valido.")))
+        })
+        .transpose()?;
+    let query = params.get("query").cloned();
+
+    if id.is_none() && query.is_none() {
+        return Err(HttpError::from_report(&eyre!("No se encuentra el parametro 'id' o 'query'.")));
+    }
+    debug!(?id, ?query);
 
     app.with_db(move |conn| {
         let doc_exists =
@@ -148,8 +157,14 @@ pub async fn delete_historial(
             });
         }
 
-        let mut statement = conn.prepare("delete from historial where query = ? and doc = ?")?;
-        statement.execute(params![query, doc])?;
+        if let Some(id) = id {
+            let mut statement = conn.prepare("delete from historial where id = ? and doc = ?")?;
+            statement.execute(params![id, doc])?;
+        } else if let Some(query) = query {
+            let mut statement =
+                conn.prepare("delete from historial where query = ? and doc = ?")?;
+            statement.execute(params![query, doc])?;
+        }
         Ok(())
     })
     .await?;

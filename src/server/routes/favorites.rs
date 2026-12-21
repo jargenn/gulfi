@@ -18,12 +18,26 @@ use serde::Deserialize;
 
 use crate::server::startup::ServerState;
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct FavoriteSearchDetail {
+    query: String,
+    filters: Option<String>,
+    strategy: String,
+    #[serde(default)]
+    peso_fts: f32,
+    #[serde(default)]
+    peso_semantic: f32,
+    #[serde(default)]
+    neighbors: u64,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 struct Resultados {
     id: u64,
     nombre: String,
     data: String,
     busquedas: Vec<(String, String)>,
+    detalles: Vec<FavoriteSearchDetail>,
     fecha: String,
 }
 
@@ -47,7 +61,7 @@ pub async fn favoritos(
             let _guard = query_span.enter();
 
             let mut statement = conn.prepare(
-                "select id, nombre, data, timestamp, busquedas, tipos from favoritos where doc = :doc order by timestamp desc",
+                "select id, nombre, data, timestamp, busquedas, tipos, detalles from favoritos where doc = :doc order by timestamp desc",
             )?;
             let rows = statement
                 .query_map([doc], |row| {
@@ -58,6 +72,7 @@ pub async fn favoritos(
 
                     let busquedas: String = row.get(4).unwrap_or_default();
                     let tipos: String = row.get(5).unwrap_or_default();
+                    let detalles_raw: Option<String> = row.get(6).ok();
 
                     let busquedas: Vec<String> = serde_json::from_str(&busquedas).map_err(|e| {
                         tracing::error!(
@@ -76,11 +91,29 @@ pub async fn favoritos(
 
                     let busqueda_con_tipo: Vec<(String, String)> = zip(busquedas, tipos).collect();
 
+                    let detalles: Vec<FavoriteSearchDetail> = detalles_raw
+                        .as_deref()
+                        .and_then(|raw| serde_json::from_str(raw).ok())
+                        .unwrap_or_else(|| {
+                            busqueda_con_tipo
+                                .iter()
+                                .map(|(query, strategy)| FavoriteSearchDetail {
+                                    query: query.clone(),
+                                    filters: None,
+                                    strategy: strategy.clone(),
+                                    peso_fts: 0.0,
+                                    peso_semantic: 0.0,
+                                    neighbors: 0,
+                                })
+                                .collect()
+                        });
+
                     let data = Resultados {
                         id,
                         nombre,
                         data,
                         busquedas: busqueda_con_tipo,
+                        detalles,
                         fecha: format_display_timestamp(timestamp),
                     };
 
@@ -105,6 +138,12 @@ pub struct FavParams {
 struct Busquedas {
     query: String,
     strategy: String,
+    #[serde(default)]
+    peso_fts: f32,
+    #[serde(default)]
+    peso_semantic: f32,
+    #[serde(default)]
+    neighbors: u64,
 }
 
 #[tracing::instrument(skip(app), name = "favorites.add")]
@@ -117,16 +156,35 @@ pub async fn add_favoritos(
     let data = payload.data.join(", ");
     let busquedas = payload.busquedas;
 
-    let queries = busquedas
-        .iter()
-        .map(|x| {
-            crate::query::Query::parse(&format!("query: {}", x.query)).map(|parsed| parsed.query)
-        })
-        .collect::<Result<Vec<String>, _>>()?;
+    let mut queries = Vec::with_capacity(busquedas.len());
+    let mut tipos = Vec::with_capacity(busquedas.len());
+    let mut detalles = Vec::with_capacity(busquedas.len());
+
+    for item in busquedas {
+        let parsed = crate::query::Query::parse(&format!("query: {}", item.query))?;
+        let filters = parsed.constraints.map(|map| {
+            map.into_iter()
+                .flat_map(|(field, constraints)| {
+                    constraints.into_iter().map(move |constraint| format!("{field} {constraint}"))
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+        queries.push(parsed.query.clone());
+        tipos.push(item.strategy.clone());
+        detalles.push(FavoriteSearchDetail {
+            query: parsed.query,
+            filters,
+            strategy: item.strategy,
+            peso_fts: item.peso_fts,
+            peso_semantic: item.peso_semantic,
+            neighbors: item.neighbors,
+        });
+    }
 
     let queries = serde_json::to_string(&queries)?;
-    let tipos =
-        serde_json::to_string(&busquedas.into_iter().map(|x| x.strategy).collect::<Vec<String>>())?;
+    let tipos = serde_json::to_string(&tipos)?;
+    let detalles = serde_json::to_string(&detalles)?;
 
     app.with_db(move |conn| {
         let doc_exists =
@@ -139,10 +197,10 @@ pub async fn add_favoritos(
         }
 
         let mut statement = conn.prepare(
-            "insert into favoritos (nombre, data, doc, busquedas,tipos, timestamp) values (?,?,?,?,?,datetime('now', 'localtime'))",
+            "insert into favoritos (nombre, data, doc, busquedas, tipos, detalles, timestamp) values (?,?,?,?,?,?,datetime('now', 'localtime'))",
         )?;
 
-        statement.execute(params![nombre, data, doc, queries, tipos])?;
+        statement.execute(params![nombre, data, doc, queries, tipos, detalles])?;
         Ok(())
     })
     .await?;

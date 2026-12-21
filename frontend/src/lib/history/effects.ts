@@ -52,7 +52,7 @@ function executeHistoryCmd(cmd: HistoryCmd, dispatch: Dispatch<HistoryMsg>): Cle
       void (async () => {
         try {
           const response = await fetch(
-            `${apiUrl}/api/${encodeURIComponent(cmd.doc)}/history?query=${encodeURIComponent(cmd.query)}`,
+            `${apiUrl}/api/${encodeURIComponent(cmd.doc)}/history?id=${encodeURIComponent(String(cmd.id))}&query=${encodeURIComponent(cmd.query)}`,
             { method: "DELETE", signal: controller.signal },
           );
           if (!response.ok) {
@@ -144,7 +144,7 @@ export function createFloatingHistoryRuntime(
         void (async () => {
           try {
             const response = await fetch(
-              `${apiUrl}/api/${encodeURIComponent(cmd.doc)}/history?query=${encodeURIComponent(cmd.query)}`,
+              `${apiUrl}/api/${encodeURIComponent(cmd.doc)}/history?id=${encodeURIComponent(String(cmd.id))}&query=${encodeURIComponent(cmd.query)}`,
               { method: "DELETE", signal: controller.signal },
             );
             if (!response.ok) {

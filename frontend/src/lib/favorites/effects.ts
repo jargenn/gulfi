@@ -22,10 +22,11 @@ function executeFavoritesCmd(cmd: FavoritesCmd, dispatch: Dispatch<FavoritesMsg>
             });
             return;
           }
-          const payload: { favorites: FavoriteItem[] } = await response.json();
+          const payload: { favoritos?: FavoriteItem[]; favorites?: FavoriteItem[] } =
+            await response.json();
           dispatch({
             type: "LOAD_SUCCEEDED",
-            items: payload.favorites ?? [],
+            items: payload.favoritos ?? payload.favorites ?? [],
           });
         } catch (err) {
           if (controller.signal.aborted) return;
