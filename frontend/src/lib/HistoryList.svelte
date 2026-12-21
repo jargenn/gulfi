@@ -62,16 +62,24 @@ const strategyLabels = {
                         <div class="detail-item">
                             <span class="detail-label">Pesos de búsqueda</span>
                             <div class="weights">
-                                <p class="weight">
-                                    FTS:{(item.peso_fts /
-                                        (item.peso_fts + item.peso_semantic)) *
-                                        100}%
-                                </p>
-                                <p class="weight">
-                                    Semantica {(item.peso_semantic /
-                                        (item.peso_fts + item.peso_semantic)) *
-                                        100}%
-                                </p>
+                                {#if item.peso_fts + item.peso_semantic > 0}
+                                    <p class="weight">
+                                        FTS: {Math.round(
+                                            (item.peso_fts /
+                                                (item.peso_fts + item.peso_semantic)) *
+                                                100,
+                                        )}%
+                                    </p>
+                                    <p class="weight">
+                                        Semántica: {Math.round(
+                                            (item.peso_semantic /
+                                                (item.peso_fts + item.peso_semantic)) *
+                                                100,
+                                        )}%
+                                    </p>
+                                {:else}
+                                    <p class="weight">FTS: 100%</p>
+                                {/if}
                             </div>
                         </div>
                     </div>

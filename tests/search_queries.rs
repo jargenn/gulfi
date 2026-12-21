@@ -74,6 +74,7 @@ d@x.com,Mendoza,100,active,Rust and SQLite architect\n"
 
     let search = StreamSearch {
         document: report.document,
+        raw_query: "rust".to_owned(),
         query,
         strategy: SearchStrategy::Fts,
         k_neighbors: 10,
@@ -139,6 +140,7 @@ another@x.com,Salta,completely different topic\n"
 
     let search = StreamSearch {
         document: report.document,
+        raw_query: "rust".to_owned(),
         query,
         strategy: SearchStrategy::ReciprocalRankFusion,
         k_neighbors: 1,
@@ -151,13 +153,13 @@ another@x.com,Salta,completely different topic\n"
     assert_eq!(
         result.columns,
         vec![
+            "score",
             "email",
             "city",
             "bio",
             "input",
             "vec_rank",
             "fts_rank",
-            "combined_rank",
             "vec_distance",
             "fts_score"
         ]
@@ -165,11 +167,11 @@ another@x.com,Salta,completely different topic\n"
     assert_eq!(result.rows.len(), 1);
 
     let row = &result.rows[0];
-    assert_eq!(row[0], "match_target@x.com");
-    let combined_rank: f64 = row[6].parse().expect("combined_rank float");
+    let score: f64 = row[0].parse().expect("score float");
+    assert_eq!(row[1], "match_target@x.com");
     let vec_distance: f64 = row[7].parse().expect("vec_distance float");
     let fts_score: f64 = row[8].parse().expect("fts_score float");
-    assert!(combined_rank > 0.0, "combined_rank must be positive");
+    assert!(score > 0.0, "score must be positive");
     assert!((vec_distance - 1.0).abs() < 1e-3, "orthogonal vectors must have cosine distance 1.0");
     assert!(fts_score > 0.0, "fts_score must be positive");
 }
@@ -210,6 +212,7 @@ async fn test_http_search_sse_with_structured_filters_and_matching_metadata() {
         ),
         db: Arc::new(Mutex::new(conn)),
         embeddings_cache: Cache::builder().time_to_live(Duration::from_secs(60)).build(),
+        config: Arc::new(gulfi::server::routes::RuntimeConfig::default()),
     };
     let app = build_router(state).expect("router");
 
@@ -226,6 +229,7 @@ async fn test_http_search_sse_with_structured_filters_and_matching_metadata() {
     .expect("encode query");
 
     let resp = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method(Method::GET)
@@ -238,30 +242,32 @@ async fn test_http_search_sse_with_structured_filters_and_matching_metadata() {
 
     assert_eq!(resp.status(), StatusCode::OK);
     let body = String::from_utf8(resp.into_body().collect().await.unwrap().to_bytes().to_vec())
-        .expect("utf8 sse");
+        .expect("utf8 json");
 
-    let events: Vec<serde_json::Value> = body
-        .lines()
-        .filter_map(|line| line.strip_prefix("data: "))
-        .map(|json| serde_json::from_str(json).expect("valid sse json"))
-        .collect();
+    let payload: serde_json::Value = serde_json::from_str(&body).expect("valid search json");
 
-    let meta_cols = events
-        .iter()
-        .find(|e| e["type"] == "metadata")
-        .expect("metadata event")["columns"]
-        .as_array()
-        .expect("columns array");
-
-    let rows = events
-        .iter()
-        .find(|e| e["type"] == "rows")
-        .expect("rows event")["data"]
-        .as_array()
-        .expect("rows array");
+    let meta_cols = payload["columns"].as_array().expect("columns array");
+    let rows = payload["rows"].as_array().expect("rows array");
 
     assert_eq!(rows.len(), 1);
     let first_row = rows[0].as_array().expect("row cells");
+
+    let hist_resp = app
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/devs/history-full")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(hist_resp.status(), StatusCode::OK);
+    let hist_body =
+        String::from_utf8(hist_resp.into_body().collect().await.unwrap().to_bytes().to_vec())
+            .expect("utf8 history");
+    assert!(hist_body.contains("rust"), "expected recorded search in history: {hist_body}");
+    assert!(hist_body.contains("\"doc\":\"devs\""), "expected doc field in history: {hist_body}");
     assert_eq!(
         meta_cols.len(),
         first_row.len(),
@@ -309,6 +315,7 @@ async fn test_invalid_filters_json_reports_field_path() {
         ),
         db: Arc::new(Mutex::new(conn)),
         embeddings_cache: Cache::builder().time_to_live(Duration::from_secs(60)).build(),
+        config: Arc::new(gulfi::server::routes::RuntimeConfig::default()),
     };
     let app = build_router(state).expect("router");
 
@@ -334,12 +341,12 @@ async fn test_invalid_filters_json_reports_field_path() {
         .await
         .unwrap();
 
-    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     let body = String::from_utf8(resp.into_body().collect().await.unwrap().to_bytes().to_vec())
-        .expect("utf8 sse");
+        .expect("utf8 error json");
     assert!(
         body.contains("Invalid 'filters' JSON at '[0].op'"),
-        "expected path '[0].op' in SSE error, got: {body}"
+        "expected path '[0].op' in error response, got: {body}"
     );
 
     let _ = std::fs::remove_file(&db_path);

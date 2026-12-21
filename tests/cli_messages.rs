@@ -41,7 +41,13 @@ fn ingest_summary_with_fts_and_vec() {
         files_processed: 3,
         rows_inserted: 150,
         fts_synced: Some(150),
-        vec_stats: Some(SyncStatistics { total_inserted: 148, average: 312.5, time_elapsed: 640 }),
+        vec_stats: Some(SyncStatistics {
+            total_inserted: 148,
+            average: 312.5,
+            time_elapsed: 640,
+            failed_chunks: 0,
+            errors: Vec::new(),
+        }),
         elapsed_ms: 820,
     };
 

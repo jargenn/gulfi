@@ -9,7 +9,7 @@ use gulfi::ingest::{
     ColumnType, DocumentSummary, IngestReport, ensure_catalog_table, open_connection,
 };
 use gulfi::embeddings::EmbeddingClient;
-use gulfi::server::routes::IngestPreview;
+use gulfi::server::routes::{IngestPreview, RuntimeConfig};
 use gulfi::server::startup::{ServerState, build_router};
 use http_body_util::BodyExt;
 use moka::future::Cache;
@@ -30,6 +30,7 @@ fn test_state() -> (ServerState, std::path::PathBuf) {
         ),
         db: Arc::new(Mutex::new(conn)),
         embeddings_cache: Cache::builder().time_to_live(Duration::from_secs(60)).build(),
+        config: Arc::new(RuntimeConfig::default()),
     };
     (state, db_path)
 }
@@ -123,6 +124,7 @@ async fn test_ingest_csv_list_and_delete_roundtrip() {
     assert_eq!(docs[0].row_count, 2);
     assert_eq!(docs[0].fts_count, 2);
     assert_eq!(docs[0].vec_count, 0);
+    assert!(docs[0].size_bytes > 0);
     assert!(!docs[0].embedding_model.is_empty());
     assert!(!docs[0].updated_at.is_empty());
 
@@ -273,6 +275,386 @@ async fn test_ingest_preview_profiles_semicolon_csv_and_jsonl() {
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}
+
+#[tokio::test]
+async fn test_heterogeneous_batch_preview_and_include_cols_ingest() {
+    let (state, db_path) = test_state();
+    let app = build_router(state).expect("router");
+
+    let csv = b"id,bio,internal_tag\n1,Rust developer,drop_me\n";
+    let jsonl = b"{\"id\":2,\"summary\":\"Search architect\",\"extra\":\"keep_me\"}\n";
+
+    // 1. Preview reports per-file profiles and schemas_differ = true
+    let boundary = "----GulfiMixedPreview";
+    let body = build_multipart_body(
+        boundary,
+        &[
+            ("name", None, None, b"mixed_folder"),
+            ("file", Some("people.csv"), Some("text/csv"), csv),
+            ("file", Some("profiles.jsonl"), Some("application/x-ndjson"), jsonl),
+        ],
+    );
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/ingest/preview")
+        .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
+        .body(Body::from(body))
+        .unwrap();
+
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let preview: IngestPreview = serde_json::from_slice(&bytes).expect("mixed preview json");
+    assert_eq!(preview.suggested_name, "mixed_folder");
+    assert_eq!(preview.files, 2);
+    assert!(preview.schemas_differ);
+    assert_eq!(preview.file_profiles.len(), 2);
+    assert_eq!(preview.file_profiles[0].filename, "people.csv");
+    assert_eq!(preview.file_profiles[1].filename, "profiles.jsonl");
+
+    // 2. Ingest with include_cols excludes internal_tag while keeping selected union
+    let boundary = "----GulfiMixedIngest";
+    let body = build_multipart_body(
+        boundary,
+        &[
+            ("name", None, None, b"mixed_folder"),
+            ("embed_cols", None, None, b"bio,summary"),
+            ("include_cols", None, None, b"id,bio,summary,extra"),
+            ("strategy", None, None, b"fts"),
+            ("file", Some("people.csv"), Some("text/csv"), csv),
+            ("file", Some("profiles.jsonl"), Some("application/x-ndjson"), jsonl),
+        ],
+    );
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/ingest")
+        .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
+        .body(Body::from(body))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let report: IngestReport = serde_json::from_slice(&bytes).expect("mixed report json");
+    assert_eq!(report.files_processed, 2);
+    assert_eq!(report.rows_inserted, 2);
+    let field_names: Vec<&str> = report.document.fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(field_names, vec!["id", "bio", "extra", "summary"]);
+
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}
+
+#[tokio::test]
+async fn test_get_runtime_config_redacts_secrets() {
+    let (mut state, db_path) = test_state();
+    let mut settings = gulfi::server::configuration::Settings::default();
+    settings.embedding_provider.auth_token = Some(secrecy::SecretString::from("sk-super-secret"));
+    settings.app_settings.port = 4123;
+    state.config = Arc::new(RuntimeConfig::from_settings(&settings, 4123));
+
+    let app = build_router(state).expect("router");
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/config")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let raw = String::from_utf8_lossy(&bytes);
+    assert!(!raw.contains("sk-super-secret"), "secret token leaked in /api/config");
+
+    let cfg: RuntimeConfig = serde_json::from_slice(&bytes).expect("runtime config json");
+    assert_eq!(cfg.application.port, 4123);
+    assert!(cfg.embedding_provider.auth_configured);
+    assert_eq!(cfg.runtime.vector_engine, "pure-rust cosine");
+
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}
+
+#[tokio::test]
+async fn test_ingest_endpoint_with_vector_strategy_generates_embeddings() {
+    let mock_router = axum::Router::new().route(
+        "/v1/embeddings",
+        axum::routing::post(|axum::Json(req): axum::Json<serde_json::Value>| async move {
+            let inputs = req["input"].as_array().cloned().unwrap_or_default();
+            let data: Vec<serde_json::Value> = inputs
+                .iter()
+                .enumerate()
+                .map(|(i, _)| {
+                    serde_json::json!({
+                        "object": "embedding",
+                        "index": i,
+                        "embedding": [0.1_f32 + i as f32, 0.2_f32, 0.3_f32]
+                    })
+                })
+                .collect();
+            axum::Json(serde_json::json!({
+                "object": "list",
+                "data": data,
+                "model": "mock-embed",
+                "usage": { "prompt_tokens": 2, "total_tokens": 2 }
+            }))
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind mock");
+    let addr = listener.local_addr().expect("mock addr");
+    let server_handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, mock_router).await;
+    });
+
+    let (mut state, db_path) = test_state();
+    state.embeddings_provider = EmbeddingClient::new(
+        format!("http://{addr}/v1/embeddings"),
+        "mock-embed".into(),
+        None,
+        Some(3),
+        None,
+    );
+    let app = build_router(state).expect("router");
+
+    let csv = b"email,bio\na@x.com,Rust systems engineer\nb@x.com,Machine learning researcher\n";
+    let boundary = "----GulfiVecIngest";
+    let body = build_multipart_body(
+        boundary,
+        &[
+            ("name", None, None, b"vec_devs"),
+            ("embed_cols", None, None, b"bio"),
+            ("strategy", None, None, b"all"),
+            ("file", Some("devs.csv"), Some("text/csv"), csv),
+        ],
+    );
+
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/ingest")
+        .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
+        .body(Body::from(body))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let report: IngestReport = serde_json::from_slice(&bytes).expect("ingest report json");
+    assert_eq!(report.rows_inserted, 2);
+    assert_eq!(report.fts_synced, Some(2));
+    let vec_stats = report.vec_stats.expect("expected vec_stats for strategy=all");
+    assert_eq!(vec_stats.total_inserted, 2);
+
+    server_handle.abort();
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}
+
+#[tokio::test]
+async fn test_ingest_stream_emits_real_progress_events() {
+    let mock_router = axum::Router::new().route(
+        "/v1/embeddings",
+        axum::routing::post(|axum::Json(req): axum::Json<serde_json::Value>| async move {
+            let inputs = req["input"].as_array().cloned().unwrap_or_default();
+            let data: Vec<serde_json::Value> = inputs
+                .iter()
+                .enumerate()
+                .map(|(i, _)| {
+                    serde_json::json!({
+                        "object": "embedding",
+                        "index": i,
+                        "embedding": [0.1_f32 + i as f32, 0.2_f32, 0.3_f32]
+                    })
+                })
+                .collect();
+            axum::Json(serde_json::json!({
+                "object": "list",
+                "data": data,
+                "model": "mock-embed",
+                "usage": { "prompt_tokens": 2, "total_tokens": 2 }
+            }))
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind mock");
+    let addr = listener.local_addr().expect("mock addr");
+    let server_handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, mock_router).await;
+    });
+
+    let (mut state, db_path) = test_state();
+    state.embeddings_provider = EmbeddingClient::new(
+        format!("http://{addr}/v1/embeddings"),
+        "mock-embed".into(),
+        None,
+        Some(3),
+        None,
+    );
+    let app = build_router(state).expect("router");
+
+    let csv = b"email,bio\na@x.com,Rust systems engineer\nb@x.com,Machine learning researcher\n";
+    let boundary = "----GulfiStreamIngest";
+    let body = build_multipart_body(
+        boundary,
+        &[
+            ("name", None, None, b"stream_devs"),
+            ("embed_cols", None, None, b"bio"),
+            ("strategy", None, None, b"all"),
+            ("chunk_size", None, None, b"1"),
+            ("file", Some("devs.csv"), Some("text/csv"), csv),
+        ],
+    );
+
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/ingest/stream")
+        .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
+        .body(Body::from(body))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let raw = String::from_utf8(resp.into_body().collect().await.unwrap().to_bytes().to_vec())
+        .expect("utf8 ndjson");
+    let events: Vec<serde_json::Value> = raw
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("valid ndjson line"))
+        .collect();
+
+    let types: Vec<&str> = events.iter().filter_map(|e| e["type"].as_str()).collect();
+    assert!(types.contains(&"file_processed"), "expected file_processed in {types:?}");
+    assert!(types.contains(&"fts_started"), "expected fts_started in {types:?}");
+    assert!(types.contains(&"fts_completed"), "expected fts_completed in {types:?}");
+    assert!(types.contains(&"vec_started"), "expected vec_started in {types:?}");
+    assert_eq!(
+        types.iter().filter(|&&t| t == "vec_chunk_completed").count(),
+        2,
+        "expected 2 chunk completions for 2 rows with chunk_size=1: {types:?}"
+    );
+    assert_eq!(types.last(), Some(&"done"));
+
+    server_handle.abort();
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}
+
+#[tokio::test]
+async fn test_ingest_stream_partial_embedding_failure_still_creates_dataset() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let call_count = Arc::new(AtomicUsize::new(0));
+    let call_count_route = Arc::clone(&call_count);
+
+    let mock_router = axum::Router::new().route(
+        "/v1/embeddings",
+        axum::routing::post(move |axum::Json(req): axum::Json<serde_json::Value>| {
+            let counter = Arc::clone(&call_count_route);
+            async move {
+                let n = counter.fetch_add(1, Ordering::SeqCst);
+                if n > 0 {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        axum::Json(serde_json::json!({ "error": "simulated chunk failure" })),
+                    );
+                }
+                let inputs = req["input"].as_array().cloned().unwrap_or_default();
+                let data: Vec<serde_json::Value> = inputs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, _)| {
+                        serde_json::json!({
+                            "object": "embedding",
+                            "index": i,
+                            "embedding": [0.1_f32, 0.2_f32, 0.3_f32]
+                        })
+                    })
+                    .collect();
+                (
+                    StatusCode::OK,
+                    axum::Json(serde_json::json!({
+                        "object": "list",
+                        "data": data,
+                        "model": "mock-embed",
+                        "usage": { "prompt_tokens": 1, "total_tokens": 1 }
+                    })),
+                )
+            }
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind mock");
+    let addr = listener.local_addr().expect("mock addr");
+    let server_handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, mock_router).await;
+    });
+
+    let (mut state, db_path) = test_state();
+    state.embeddings_provider = EmbeddingClient::new(
+        format!("http://{addr}/v1/embeddings"),
+        "mock-embed".into(),
+        None,
+        Some(3),
+        None,
+    );
+    let app = build_router(state).expect("router");
+
+    let csv = b"email,bio\na@x.com,Rust engineer\nb@x.com,ML researcher\n";
+    let boundary = "----GulfiPartialVec";
+    let body = build_multipart_body(
+        boundary,
+        &[
+            ("name", None, None, b"partial_devs"),
+            ("embed_cols", None, None, b"bio"),
+            ("strategy", None, None, b"all"),
+            ("chunk_size", None, None, b"1"),
+            ("concurrency", None, None, b"1"),
+            ("file", Some("devs.csv"), Some("text/csv"), csv),
+        ],
+    );
+
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/ingest/stream")
+        .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
+        .body(Body::from(body))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let raw = String::from_utf8(resp.into_body().collect().await.unwrap().to_bytes().to_vec())
+        .expect("utf8 ndjson");
+    let done = raw
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .find(|e| e["type"] == "done")
+        .expect("expected done event even when one chunk fails");
+
+    let report: IngestReport =
+        serde_json::from_value(done["report"].clone()).expect("valid IngestReport");
+    assert_eq!(report.rows_inserted, 2);
+    assert_eq!(report.fts_synced, Some(2));
+    let vec_stats = report.vec_stats.expect("vec_stats present");
+    assert_eq!(vec_stats.total_inserted, 1);
+    assert_eq!(vec_stats.failed_chunks, 1);
+    assert_eq!(vec_stats.errors.len(), 1);
+
+    server_handle.abort();
     let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
     let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));

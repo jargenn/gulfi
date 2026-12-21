@@ -38,6 +38,7 @@ export type DocumentSummary = Document & {
 	row_count: number;
 	fts_count: number;
 	vec_count: number;
+	size_bytes: number;
 	embedding_model: string;
 	updated_at: string;
 };
@@ -49,6 +50,8 @@ export type ServerError =
 
 export interface InternalError {
 	err: string;
+	code?: string;
+	params?: Record<string, unknown>;
 	date: string;
 }
 

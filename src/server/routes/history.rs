@@ -1,4 +1,3 @@
-use chrono::NaiveDateTime;
 use eyre::eyre;
 use rusqlite::{Row, params};
 use std::collections::HashMap;
@@ -15,7 +14,7 @@ use tracing::debug;
 use crate::server::{
     HistorialView,
     startup::ServerState,
-    views::{HistorialFullView, HistorialParams},
+    views::{HistorialFullView, HistorialParams, parse_sqlite_timestamp},
 };
 use crate::types::SearchStrategy;
 
@@ -72,38 +71,38 @@ pub async fn historial_detailed(
                 });
             }
 
+            let doc_for_row = doc.clone();
             get_historial(
                 conn,
                 "select id, query, strategy, peso_fts, peso_semantic, neighbors, timestamp from historial where doc = :doc order by timestamp desc",
-                |row| {
+                move |row| {
                     let id: u64 = row.get(0).unwrap_or_default();
-                    let query: String = row.get(1).unwrap_or_default();
+                    let raw_query: String = row.get(1).unwrap_or_default();
                     let strategy: SearchStrategy = row.get(2).unwrap_or_default();
                     let peso_fts: f32 = row.get(3).unwrap_or_default();
                     let peso_semantic: f32 = row.get(4).unwrap_or_default();
                     let neighbors: u64 = row.get(5).unwrap_or_default();
                     let timestamp_str: String = row.get(6).unwrap_or_default();
 
-                    let timestamp =
-                        NaiveDateTime::parse_from_str(&timestamp_str, "%Y-%m-%d %H:%M:%S")
-                            .unwrap_or_else(|_| NaiveDateTime::default());
+                    let timestamp = parse_sqlite_timestamp(&timestamp_str);
 
-                    let proper_str = format!("query:{query}");
-                    let query =
-                        crate::query::Query::parse(&proper_str).expect("the query is malformed");
-
-                    let search_str = query.query;
-
-                    let filters = query.constraints.map(|map| {
-                        map.into_iter()
-                            .flat_map(|(field, constraints)| {
-                                constraints
-                                    .into_iter()
-                                    .map(move |constraint| format!("{field} {constraint}"))
-                            })
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    });
+                    let proper_str = format!("query:{raw_query}");
+                    let (search_str, filters) = match crate::query::Query::parse(&proper_str) {
+                        Ok(parsed) => {
+                            let filters = parsed.constraints.map(|map| {
+                                map.into_iter()
+                                    .flat_map(|(field, constraints)| {
+                                        constraints
+                                            .into_iter()
+                                            .map(move |constraint| format!("{field} {constraint}"))
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(",")
+                            });
+                            (parsed.query, filters)
+                        }
+                        Err(_) => (raw_query, None),
+                    };
 
                     let historial_params = HistorialParams::new(
                         filters,
@@ -114,7 +113,8 @@ pub async fn historial_detailed(
                         timestamp,
                     );
 
-                    let data = HistorialFullView::new(id, search_str, historial_params);
+                    let data =
+                        HistorialFullView::new(id, search_str, doc_for_row.clone(), historial_params);
 
                     Ok(data)
                 },

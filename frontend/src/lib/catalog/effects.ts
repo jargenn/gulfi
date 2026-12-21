@@ -1,5 +1,6 @@
 import { derived, get } from "svelte/store";
 import { selectedDocument } from "../../stores";
+import { formatThrownError, readResponseError } from "../errors/format";
 import { type Cleanup, createRuntime, type Dispatch } from "../tea/runtime";
 import type { DocumentSummary } from "../types";
 import {
@@ -27,7 +28,7 @@ function executeCatalogCmd(
 					if (!response.ok) {
 						dispatch({
 							type: "LOAD_FAILED",
-							error: `No se pudieron cargar los datasets (${response.status})`,
+							error: await readResponseError(response, "fetch_documents"),
 						});
 						return;
 					}
@@ -37,10 +38,7 @@ function executeCatalogCmd(
 					if (controller.signal.aborted) return;
 					dispatch({
 						type: "LOAD_FAILED",
-						error:
-							err instanceof Error
-								? err.message
-								: "No se pudieron cargar los datasets",
+						error: formatThrownError(err, "fetch_documents"),
 					});
 				}
 			})();
@@ -58,7 +56,7 @@ function executeCatalogCmd(
 					if (!response.ok) {
 						dispatch({
 							type: "DELETE_FAILED",
-							error: `No se pudo eliminar el dataset '${cmd.name}'`,
+							error: await readResponseError(response, "delete_document"),
 						});
 						return;
 					}
@@ -67,10 +65,7 @@ function executeCatalogCmd(
 					if (controller.signal.aborted) return;
 					dispatch({
 						type: "DELETE_FAILED",
-						error:
-							err instanceof Error
-								? err.message
-								: "No se pudo eliminar el dataset",
+						error: formatThrownError(err, "delete_document"),
 					});
 				}
 			})();

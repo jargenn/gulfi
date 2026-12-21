@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::Path;
 use axum::extract::Query;
-use chrono::NaiveDateTime;
+use crate::server::views::{format_display_timestamp, parse_sqlite_timestamp};
 use eyre::{Result, eyre};
 use serde::Serialize;
 use serde_json::json;
@@ -72,9 +72,7 @@ pub async fn favoritos(
                         rusqlite::Error::ExecuteReturnedResults
                     })?;
 
-                    let timestamp =
-                        NaiveDateTime::parse_from_str(&timestamp_str, "%Y-%m-%d %H:%M:%S")
-                            .unwrap_or_else(|_| NaiveDateTime::default());
+                    let timestamp = parse_sqlite_timestamp(&timestamp_str);
 
                     let busqueda_con_tipo: Vec<(String, String)> = zip(busquedas, tipos).collect();
 
@@ -83,7 +81,7 @@ pub async fn favoritos(
                         nombre,
                         data,
                         busquedas: busqueda_con_tipo,
-                        fecha: timestamp.format("%b %d, %Y %H:%M").to_string(),
+                        fecha: format_display_timestamp(timestamp),
                     };
 
                     Ok(data)

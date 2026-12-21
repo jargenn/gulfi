@@ -3,13 +3,12 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use chrono::Local;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use color_eyre::Report;
 use crate::query::ParsingError;
 use serde_json::json;
-use std::{fmt, io::Write};
-use termcolor::{ColorChoice, StandardStream};
-use tracing::error;
+use std::fmt;
+use tracing::{error, warn};
 
 use crate::server::startup::CacheError;
 
@@ -37,20 +36,13 @@ pub enum HttpError {
 
 impl HttpError {
     pub fn from_report(err: Report) -> Self {
-        error!("HTTP handler error: {}", err.root_cause());
+        error!(error = %err, root_cause = %err.root_cause(), "HTTP handler error");
 
         if let Some(bt) =
             err.context().downcast_ref::<color_eyre::Handler>().and_then(|h| h.backtrace())
         {
-            error!("Backtrace:");
-            let mut stream = StandardStream::stderr(ColorChoice::Always);
-            let _ = writeln!(&mut stream, "{bt:?}");
-        } else {
-            error!("No Backtrace");
+            error!(backtrace = ?bt, "HTTP handler backtrace");
         }
-
-        let mut stream = StandardStream::stderr(ColorChoice::Always);
-        let _ = writeln!(&mut stream, "{err}");
 
         HttpError::Internal { err: err.to_string() }
     }
@@ -69,6 +61,37 @@ impl HttpError {
 
     pub fn invalid_input(message: impl Into<String>) -> Self {
         HttpError::InvalidInput { msg: message.into() }
+    }
+
+    pub fn code(&self) -> &'static str {
+        match self {
+            HttpError::AuthError { .. } => "auth_error",
+            HttpError::MissingDocument { .. } => "missing_document",
+            HttpError::InvalidInput { .. } => "invalid_input",
+            HttpError::Internal { .. } => "internal_error",
+            HttpError::BadRequest { .. } => "invalid_fields",
+            HttpError::Parsing(ParsingError::InvalidToken(_)) => "invalid_token",
+            HttpError::Parsing(ParsingError::MissingQuery) => "missing_query",
+            HttpError::Parsing(ParsingError::EmptyInput) => "empty_input",
+            HttpError::Parsing(ParsingError::MissingValue(_)) => "missing_value",
+            HttpError::Parsing(ParsingError::MissingKey(_)) => "missing_key",
+        }
+    }
+
+    pub fn error_params(&self) -> Option<serde_json::Value> {
+        match self {
+            HttpError::BadRequest { valid_fields, invalid_fields, .. } => Some(json!({
+                "valid_fields": valid_fields,
+                "invalid_fields": invalid_fields,
+            })),
+            HttpError::Parsing(ParsingError::InvalidToken(tok)) => {
+                Some(json!({ "token": tok }))
+            }
+            HttpError::Parsing(ParsingError::MissingValue(c) | ParsingError::MissingKey(c)) => {
+                Some(json!({ "token": c.to_string() }))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -91,29 +114,41 @@ impl_from!(CacheError);
 
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
-        let date = Local::now().to_rfc3339();
+        let date = OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default();
+        let code = self.code();
+        let params = self.error_params();
+        match &self {
+            HttpError::Internal { err } => error!(code, err = %err, "HTTP 500 error"),
+            other => warn!(code, err = %other, "HTTP 4xx error"),
+        }
         match self {
-            HttpError::MissingDocument { msg } => {
-                (StatusCode::BAD_REQUEST, Json(json!( { "msg":msg, "date": date } )))
-                    .into_response()
-            }
-            HttpError::InvalidInput { msg } => {
-                (StatusCode::BAD_REQUEST, Json(json!( { "err": msg, "date": date } )))
-                    .into_response()
-            }
+            HttpError::MissingDocument { msg } => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": code, "msg": msg, "err": msg, "date": date })),
+            )
+                .into_response(),
+            HttpError::InvalidInput { msg } => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": code, "err": msg, "date": date })),
+            )
+                .into_response(),
 
-            HttpError::AuthError { msg, err } => {
-                (StatusCode::BAD_REQUEST, Json(json!( { "msg":msg, "err": err, "date": date } )))
-                    .into_response()
-            }
+            HttpError::AuthError { msg, err } => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": code, "msg": msg, "err": err, "date": date })),
+            )
+                .into_response(),
 
-            HttpError::Internal { err } => {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(json!( { "err":err, "date":date })))
-                    .into_response()
-            }
+            HttpError::Internal { err } => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": code, "err": err, "date": date })),
+            )
+                .into_response(),
             HttpError::BadRequest { message, valid_fields, invalid_fields } => (
                 StatusCode::BAD_REQUEST,
                 Json(json!({
+                    "code": code,
+                    "params": params,
                     "err": message,
                     "type": "invalid_fields",
                     "valid_fields": valid_fields,
@@ -126,16 +161,18 @@ impl IntoResponse for HttpError {
                 ParsingError::InvalidToken(_) => (
                     StatusCode::BAD_REQUEST,
                     Json(json!({
+                        "code": code,
+                        "params": params,
                         "err": e.to_string(),
                         "type": "invalid_token",
                         "date": date
-
                     })),
                 )
                     .into_response(),
                 ParsingError::MissingQuery | ParsingError::EmptyInput => (
                     StatusCode::BAD_REQUEST,
                     Json(json!({
+                        "code": code,
                         "err": e.to_string(),
                         "type": "parsing_error",
                         "date": date
@@ -146,6 +183,8 @@ impl IntoResponse for HttpError {
                 ParsingError::MissingValue(c) | ParsingError::MissingKey(c) => (
                     StatusCode::BAD_REQUEST,
                     Json(json!({
+                        "code": code,
+                        "params": params,
                         "err": e.to_string(),
                         "type": "parsing_error",
                         "token": c.to_string(),

@@ -200,6 +200,7 @@ pub fn infer_document_from_inputs(
     inputs: &[ResolvedInput],
     embed_cols: &[String],
     unique_cols: &[String],
+    include_cols: &[String],
 ) -> Result<Document> {
     if inputs.is_empty() {
         bail!("No input files or payloads provided for ingestion");
@@ -302,9 +303,38 @@ pub fn infer_document_from_inputs(
         );
     }
 
+    let include_set: Option<HashSet<String>> = if include_cols.is_empty() {
+        None
+    } else {
+        let mut resolved = HashSet::new();
+        let mut missing_include = Vec::new();
+        for raw in include_cols {
+            let trimmed = raw.trim();
+            if let Some(name) = resolve_col(trimmed) {
+                resolved.insert(name);
+            } else {
+                missing_include.push(trimmed);
+            }
+        }
+        if !missing_include.is_empty() {
+            let discovered: Vec<&str> = profile.columns.iter().map(|c| c.name.as_str()).collect();
+            bail!(
+                "Included column(s) {missing_include:?} not found in input data. Discovered columns: {discovered:?}"
+            );
+        }
+        Some(resolved)
+    };
+
     let fields = profile
         .columns
         .into_iter()
+        .filter(|col| {
+            include_set.as_ref().is_none_or(|set| {
+                set.contains(&col.name)
+                    || embed_set.contains(&col.name)
+                    || unique_set.contains(&col.name)
+            })
+        })
         .map(|col| {
             let is_embed = embed_set.contains(&col.name);
             let is_unique = unique_set.contains(&col.name);

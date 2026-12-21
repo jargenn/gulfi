@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
 	appendFilterChip,
+	buildExportSelection,
+	buildSearchParams,
 	CELL_PREVIEW_MAX_CHARS,
 	cellKey,
 	cellPreviewText,
@@ -11,6 +13,7 @@ import {
 	stripHtml,
 	totalPages,
 	updateSearch,
+	visibleColumnIndices,
 } from "./state";
 
 describe("search TEA update", () => {
@@ -50,31 +53,30 @@ describe("search TEA update", () => {
 		expect(model.strategy).toBe("Fts");
 	});
 
-	it("streams metadata/rows, tracks elapsed ms, paginates purely, and selects columns", () => {
+	it("fetches results, tracks elapsed ms, paginates purely, and selects columns", () => {
 		let [model, cmds] = initSearch("candidates");
 		[model] = updateSearch(model, { type: "SET_QUERY", query: "rust" });
 		[model, cmds] = updateSearch(model, { type: "SEARCH_SUBMITTED", now: 100 });
-		expect(model.isStreaming).toBe(true);
+		expect(model.isLoading).toBe(true);
 		expect(model.hasSearched).toBe(true);
-		expect(cmds[0]?.type).toBe("START_STREAM");
-
-		[model] = updateSearch(model, {
-			type: "STREAM_METADATA",
-			columns: ["email", "bio"],
-		});
+		expect(cmds[0]?.type).toBe("FETCH_SEARCH");
 
 		const batch = Array.from({ length: PAGE_SIZE + 3 }, (_, i) => [
 			`user${i}@example.com`,
 			`<b>Rust</b> engineer #${i}`,
 		]);
-		[model] = updateSearch(model, { type: "STREAM_ROWS", rows: batch });
-		[model, cmds] = updateSearch(model, { type: "STREAM_COMPLETED", now: 118 });
+		[model, cmds] = updateSearch(model, {
+			type: "SEARCH_SUCCEEDED",
+			columns: ["email", "bio"],
+			rows: batch,
+			now: 118,
+		});
 
-		expect(model.isStreaming).toBe(false);
+		expect(model.isLoading).toBe(false);
 		expect(model.elapsedMs).toBe(18);
 		expect(model.statusMessage).toContain("13 resultados");
 		expect(model.statusMessage).toContain("18 ms");
-		expect(cmds).toEqual([{ type: "STOP_STREAM" }]);
+		expect(cmds).toEqual([]);
 		expect(totalPages(model)).toBe(2);
 		expect(pageRows(model)).toHaveLength(PAGE_SIZE);
 
@@ -87,13 +89,49 @@ describe("search TEA update", () => {
 		[model] = updateSearch(model, { type: "CLOSE_ROW_DRAWER" });
 		expect(model.inspectedRowIndex).toBeNull();
 
-		[model] = updateSearch(model, { type: "SELECT_COLUMN", columnIndex: 1 });
-		expect(model.selectedHeader).toBe("bio");
-		expect(model.selectedColumnData[0]).toBe("Rust engineer #0");
+		[model] = updateSearch(model, { type: "TOGGLE_COLUMN", columnIndex: 1 });
+		expect(model.selectedColumns).toEqual([1]);
+		expect(buildExportSelection(model).flatValues[0]).toBe("Rust engineer #0");
 
 		[model, cmds] = updateSearch(model, { type: "DOWNLOAD_CSV_REQUESTED" });
 		expect(cmds[0]?.type).toBe("DOWNLOAD_CSV");
-		expect(model.selectedColumnData).toEqual([]);
+		expect(model.selectedColumns).toEqual([]);
+	});
+
+	it("exports whole columns, handpicked rows with Shift range, and combined subsets", () => {
+		let [model] = initSearch("candidates");
+		[model] = updateSearch(model, {
+			type: "SEARCH_SUCCEEDED",
+			columns: ["email", "bio", "city"],
+			rows: [
+				["a@x.com", "Rust, dev", "Cordoba"],
+				["b@x.com", "ML eng", "Mendoza"],
+				["c@x.com", "DB arch", "Salta"],
+				["d@x.com", "Frontend", "Rosario"],
+			],
+		});
+
+		// 1. Handpicked rows via Shift range (0..2) without picking columns -> exports all columns for rows 0, 1, 2
+		[model] = updateSearch(model, { type: "TOGGLE_ROW", rowIndex: 0 });
+		[model] = updateSearch(model, {
+			type: "TOGGLE_ROW",
+			rowIndex: 2,
+			shiftKey: true,
+		});
+		expect(model.selectedRows).toEqual([0, 1, 2]);
+		let exported = buildExportSelection(model);
+		expect(exported.colIndices).toEqual([0, 1, 2]);
+		expect(exported.rowIndices).toEqual([0, 1, 2]);
+		expect(exported.csv).toContain('a@x.com,"Rust, dev",Cordoba');
+		expect(exported.csv).not.toContain("d@x.com");
+
+		// 2. Also pick 2 specific columns -> intersection of selected columns x selected rows
+		[model] = updateSearch(model, { type: "TOGGLE_COLUMN", columnIndex: 0 });
+		[model] = updateSearch(model, { type: "TOGGLE_COLUMN", columnIndex: 2 });
+		exported = buildExportSelection(model);
+		expect(exported.csv).toBe(
+			"email,city\na@x.com,Cordoba\nb@x.com,Mendoza\nc@x.com,Salta",
+		);
 	});
 
 	it("appends filter chips cleanly and focuses search input", () => {
@@ -137,14 +175,11 @@ describe("search TEA update", () => {
 		let [model, cmds] = initSearch("candidates");
 		[model] = updateSearch(model, { type: "SET_QUERY", query: "rust" });
 		[model] = updateSearch(model, {
-			type: "STREAM_METADATA",
+			type: "SEARCH_SUCCEEDED",
 			columns: ["email"],
-		});
-		[model] = updateSearch(model, {
-			type: "STREAM_ROWS",
 			rows: [["a@b.com"]],
 		});
-		[model] = updateSearch(model, { type: "SELECT_COLUMN", columnIndex: 0 });
+		[model] = updateSearch(model, { type: "TOGGLE_COLUMN", columnIndex: 0 });
 
 		[model, cmds] = updateSearch(model, { type: "SAVE_FAVORITE_REQUESTED" });
 		expect(model.favoritePromptOpen).toBe(true);
@@ -169,5 +204,113 @@ describe("search TEA update", () => {
 
 		[model] = updateSearch(model, { type: "SAVE_FAVORITE_SUCCEEDED" });
 		expect(model.favoriteSaved).toBe(true);
+	});
+
+	it("hides debug columns by default and lets users toggle visibility", () => {
+		let [model] = initSearch("candidates");
+		[model] = updateSearch(model, {
+			type: "SEARCH_SUCCEEDED",
+			columns: [
+				"score",
+				"email",
+				"bio",
+				"input",
+				"vec_rank",
+				"fts_rank",
+				"vec_distance",
+				"fts_score",
+			],
+			rows: [
+				[
+					"0.032",
+					"a@x.com",
+					"Rust dev",
+					"bio: Rust dev",
+					"1",
+					"1",
+					"0.120",
+					"2.400",
+				],
+			],
+		});
+
+		expect(model.hiddenColumnIndices).toEqual([3, 4, 5, 6, 7]);
+		expect(visibleColumnIndices(model)).toEqual([0, 1, 2]);
+
+		// Exporting a handpicked row excludes hidden columns by default
+		[model] = updateSearch(model, { type: "TOGGLE_ROW", rowIndex: 0 });
+		expect(buildExportSelection(model).csv).not.toContain("bio: Rust dev");
+
+		// User can re-show input or hide another column
+		[model] = updateSearch(model, {
+			type: "TOGGLE_COLUMN_VISIBILITY",
+			columnIndex: 3,
+		});
+		expect(model.hiddenColumnIndices).toEqual([4, 5, 6, 7]);
+		expect(buildExportSelection(model).csv).toContain("bio: Rust dev");
+
+		[model] = updateSearch(model, {
+			type: "TOGGLE_COLUMN_VISIBILITY",
+			columnIndex: 0,
+		});
+		expect(model.hiddenColumnIndices).toEqual([4, 5, 6, 7, 0]);
+	});
+
+	it("reorders columns without mutating rows, preserves order across searches, and respects order in CSV export", () => {
+		let [model] = initSearch("candidates");
+		[model] = updateSearch(model, {
+			type: "SEARCH_SUCCEEDED",
+			columns: ["email", "bio", "city"],
+			rows: [
+				["a@x.com", "Rust dev", "Cordoba"],
+				["b@x.com", "ML eng", "Mendoza"],
+			],
+		});
+
+		expect(model.columnOrder).toEqual([0, 1, 2]);
+
+		// Drag 'city' (2) onto 'email' (0) -> [2, 0, 1]
+		[model] = updateSearch(model, {
+			type: "REORDER_COLUMN",
+			fromColIndex: 2,
+			toColIndex: 0,
+		});
+		expect(model.columnOrder).toEqual([2, 0, 1]);
+		expect(visibleColumnIndices(model)).toEqual([2, 0, 1]);
+
+		// Export follows visual column order
+		[model] = updateSearch(model, { type: "TOGGLE_ROW", rowIndex: 0 });
+		expect(buildExportSelection(model).csv).toBe(
+			"city,email,bio\nCordoba,a@x.com,Rust dev",
+		);
+
+		// Re-searching same dataset preserves custom order
+		[model] = updateSearch(model, { type: "SET_QUERY", query: "ml" });
+		[model] = updateSearch(model, { type: "SEARCH_SUBMITTED", now: 10 });
+		[model] = updateSearch(model, {
+			type: "SEARCH_SUCCEEDED",
+			columns: ["email", "bio", "city"],
+			rows: [["b@x.com", "ML eng", "Mendoza"]],
+			now: 20,
+		});
+		expect(model.columnOrder).toEqual([2, 0, 1]);
+
+		// Reset restores original order
+		[model] = updateSearch(model, { type: "RESET_COLUMN_ORDER" });
+		expect(model.columnOrder).toEqual([0, 1, 2]);
+	});
+
+	it("includes voluntary result limit in search query params when set", () => {
+		let [model] = initSearch("candidates");
+		[model] = updateSearch(model, { type: "SET_QUERY", query: "rust" });
+		expect(buildSearchParams(model).get("limit")).toBeNull();
+
+		[model] = updateSearch(model, { type: "SET_LIMIT", limit: 25 });
+		expect(model.limit).toBe(25);
+		expect(buildSearchParams(model).get("limit")).toBe("25");
+
+		[model] = updateSearch(model, { type: "SET_LIMIT", limit: null });
+		expect(model.limit).toBeNull();
+		expect(buildSearchParams(model).get("limit")).toBeNull();
 	});
 });

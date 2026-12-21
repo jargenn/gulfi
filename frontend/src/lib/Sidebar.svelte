@@ -1,8 +1,6 @@
 <script lang="ts">
 import { writable } from "svelte/store";
 
-let isExpanded = $state(false);
-
 const currentPath = writable(window.location.pathname);
 
 window.addEventListener("popstate", () => {
@@ -14,43 +12,7 @@ function isActive(path: string) {
 }
 </script>
 
-<aside class={isExpanded ? "expanded" : "collapsed"}>
-    <button class="toggle-btn" onclick={() => (isExpanded = !isExpanded)}>
-        {#if isExpanded}
-            <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="24"
-                height="24"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="lucide lucide-panel-left-close"
-                ><rect width="18" height="18" x="3" y="3" rx="2" /><path
-                    d="M9 3v18"
-                /><path d="m16 15-3-3 3-3" /></svg
-            >
-        {:else}
-            <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="24"
-                height="24"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="lucide lucide-panel-left-open"
-                ><rect width="18" height="18" x="3" y="3" rx="2" /><path
-                    d="M9 3v18"
-                /><path d="m14 9 3 3-3 3" /></svg
-            >
-        {/if}
-    </button>
-
+<aside class="collapsed">
     <nav>
         <ul>
             <li class={isActive("/") ? "active" : ""}>
@@ -72,9 +34,6 @@ function isActive(path: string) {
                             /></svg
                         >
                     </span>
-                    {#if isExpanded}
-                        <span class="label">Búsqueda</span>
-                    {/if}
                 </a>
             </li>
             <li class={isActive("/ingest") ? "active" : ""}>
@@ -101,9 +60,6 @@ function isActive(path: string) {
                             /></svg
                         >
                     </span>
-                    {#if isExpanded}
-                        <span class="label">Cargar</span>
-                    {/if}
                 </a>
             </li>
             <li class={isActive("/favorites") ? "active" : ""}>
@@ -125,9 +81,6 @@ function isActive(path: string) {
                             /></svg
                         ></span
                     >
-                    {#if isExpanded}
-                        <span class="label">Favoritos</span>
-                    {/if}
                 </a>
             </li>
 
@@ -150,23 +103,30 @@ function isActive(path: string) {
                             /><path d="M3 3v5h5" /><path d="M12 7v5l4 2" /></svg
                         ></span
                     >
-                    {#if isExpanded}
-                        <span class="label">Historial</span>
-                    {/if}
+                </a>
+            </li>
+
+            <li class={isActive("/config") ? "active" : ""}>
+                <a href="/config" title="Configuración">
+                    <span class="icon"
+                        ><svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            width="24"
+                            height="24"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            class="lucide lucide-settings"
+                            ><path
+                                d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
+                            /><circle cx="12" cy="12" r="3" /></svg
+                        ></span
+                    >
                 </a>
             </li>
         </ul>
     </nav>
 </aside>
-
-<style>
-
-.toggle-btn {
-    background: none;
-    border: none;
-    color: white;
-    cursor: pointer;
-    font-size: 1.2rem;
-    margin-bottom: 1rem;
-}
-</style>

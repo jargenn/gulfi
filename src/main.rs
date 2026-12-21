@@ -2,9 +2,11 @@ use std::time::Instant;
 
 use clap::Parser;
 use gulfi::cli::get_configuration;
-use gulfi::cli::server::ServerOverrides;
+use gulfi::cli::server::{ServerOverrides, start_server};
 use gulfi::cli::{Cli, CliError, Command, ExitOnError};
 use gulfi::ingest::IngestOptions;
+use gulfi::server::telemetry::{get_subscriber, init_subscriber};
+use tracing::info;
 
 fn main() -> eyre::Result<()> {
     color_eyre::install()?;
@@ -24,13 +26,18 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
 
     match cli.command {
         Command::Delete { document } => {
+            let subscriber = get_subscriber(
+                config.app_settings.log_level.clone(),
+                Some(&config.app_settings.log_file),
+            );
+            init_subscriber(subscriber);
             let db_path = cli.db.as_ref().expect("db file missing");
             gulfi::cli::documents::delete_document(db_path, &document).or_exit();
         }
         Command::Serve { interface, port, open } => {
             let db_path = cli.db.clone();
             let overrides = ServerOverrides::new(interface, port, db_path, cli.loglevel, open);
-            gulfi::cli::server::start_server(overrides)?;
+            start_server(overrides)?;
         }
         Command::Ingest {
             path,
@@ -43,6 +50,11 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
             chunk_size,
             concurrency,
         } => {
+            let subscriber = get_subscriber(
+                cli.loglevel.clone().unwrap_or_else(|| config.app_settings.log_level.clone()),
+                Some(&config.app_settings.log_file),
+            );
+            init_subscriber(subscriber);
             let db_path = cli.db.as_ref().expect("db file missing");
             let start = Instant::now();
 
@@ -51,6 +63,7 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
                 name,
                 embed_cols,
                 unique_cols,
+                include_cols: Vec::new(),
                 force,
                 strategy: strategy.into(),
                 base_delay_ms: base_delay_secs * 1000,
@@ -60,7 +73,7 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
 
             gulfi::cli::ingest::handle(db_path, &path, &options)?;
 
-            eprintln!("\n🎉 Ingestion finished! took {} ms.\n", start.elapsed().as_millis());
+            info!(elapsed_ms = start.elapsed().as_millis(), "Ingestion finished");
         }
     }
 

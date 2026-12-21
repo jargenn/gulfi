@@ -4,6 +4,9 @@ perf*
 *.sqlite3
 .env
 gulfi.db
+gulfi.db-shm
+gulfi.db-wal
+gulfi.log
 /configuration
 /.envrc
 /.direnv

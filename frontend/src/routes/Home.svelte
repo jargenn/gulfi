@@ -3,17 +3,20 @@ import { onDestroy } from "svelte";
 import HistoryFloating from "../lib/HistoryFloating.svelte";
 import RowDrawer from "../lib/RowDrawer.svelte";
 import Table from "../lib/Table.svelte";
-import { activeDocumentStore, catalogModel } from "../lib/catalog/effects";
-import { indexModeLabel } from "../lib/catalog/state";
+import {
+	activeDocumentStore,
+	catalogModel,
+	selectDocument,
+} from "../lib/catalog/effects";
+import { formatBytes, indexModeLabel } from "../lib/catalog/state";
 import { createSearchRuntime } from "../lib/search/effects";
 import {
-	downloadWeightLabel,
+	buildExportSelection,
 	PAGE_SIZE,
 	pageRows,
 	totalPages,
 } from "../lib/search/state";
 import type { SearchStrategy } from "../lib/types";
-import { renderSearchError } from "../lib/utils";
 
 const { model, dispatch, destroy } = createSearchRuntime();
 onDestroy(destroy);
@@ -23,9 +26,17 @@ const showHybridControls = $derived(
 );
 const visibleRows = $derived(pageRows($model));
 const pageCount = $derived(totalPages($model));
-const downloadCount = $derived($model.selectedColumnData.length);
-const downloadWeight = $derived(downloadWeightLabel($model.selectedColumnData));
-const downloadDisabled = $derived(downloadCount === 0);
+const exportSelection = $derived(buildExportSelection($model));
+const downloadDisabled = $derived(exportSelection.rowIndices.length === 0);
+const downloadSummary = $derived.by(() => {
+	if (downloadDisabled) return "Descargar CSV";
+	const colPart =
+		$model.selectedColumns.length > 0
+			? `${exportSelection.colIndices.length} col`
+			: "todas las col";
+	const rowPart = `${exportSelection.rowIndices.length} ${exportSelection.rowIndices.length === 1 ? "fila" : "filas"}`;
+	return `Descargar CSV (${colPart} · ${rowPart} · ${exportSelection.weightLabel})`;
+});
 const inspectedRow = $derived(
 	$model.inspectedRowIndex !== null
 		? ($model.rows[$model.inspectedRowIndex] ?? null)
@@ -59,16 +70,35 @@ function handleSubmit(event: SubmitEvent) {
         {#if $activeDocumentStore}
             <div class="context-strip">
                 <div class="context-summary">
-                    <span>
-                        Buscando en <strong>{$activeDocumentStore.name}</strong>
-                    </span>
+                    <label class="inline-doc-picker" for="search-dataset-select">
+                        <span>Dataset:</span>
+                        <select
+                            id="search-dataset-select"
+                            value={$catalogModel.activeName ?? ""}
+                            onchange={(e) =>
+                                selectDocument(
+                                    (e.currentTarget as HTMLSelectElement).value || null,
+                                )}
+                        >
+                            {#each $catalogModel.documents as doc (doc.name)}
+                                <option value={doc.name}>{doc.name}</option>
+                            {/each}
+                        </select>
+                    </label>
                     <span class="dot">&middot;</span>
                     <span>
                         {$activeDocumentStore.row_count}
                         {$activeDocumentStore.row_count === 1 ? "fila" : "filas"}
                     </span>
                     <span class="dot">&middot;</span>
-                    <span>{indexModeLabel($activeDocumentStore)}</span>
+                    <span>{formatBytes($activeDocumentStore.size_bytes)}</span>
+                    <span class="dot">&middot;</span>
+                    <span
+                        class="mode-badge"
+                        class:hybrid={$activeDocumentStore.vec_count > 0}
+                    >
+                        {indexModeLabel($activeDocumentStore)}
+                    </span>
                 </div>
                 {#if $activeDocumentStore.fields.length > 0}
                     <div class="field-chips" aria-label="Columnas disponibles para filtrar">
@@ -95,77 +125,88 @@ function handleSubmit(event: SubmitEvent) {
 
         <form onsubmit={handleSubmit}>
             <div class="config-options">
-                <div class="search-group">
-                    <label for="strategy">Método de Búsqueda:</label>
-                    <select
-                        id="strategy"
-                        name="strategy"
-                        value={$model.strategy}
-                        onchange={(e) =>
-                            dispatch({
-                                type: "SET_STRATEGY",
-                                strategy: (e.currentTarget as HTMLSelectElement)
-                                    .value as SearchStrategy,
-                            })}
-                    >
-                        <option value="Fts">Full Text Search</option>
-                        <option
-                            value="ReciprocalRankFusion"
-                            disabled={!$model.hasVectors}
+                {#if $model.hasVectors}
+                    <div class="search-group">
+                        <label for="strategy">Método de Búsqueda:</label>
+                        <select
+                            id="strategy"
+                            name="strategy"
+                            value={$model.strategy}
+                            onchange={(e) =>
+                                dispatch({
+                                    type: "SET_STRATEGY",
+                                    strategy: (e.currentTarget as HTMLSelectElement)
+                                        .value as SearchStrategy,
+                                })}
                         >
-                            Reciprocal Rank Fusion{!$model.hasVectors ? " (sin vectores)" : ""}
-                        </option>
-                    </select>
-                    {#if !$model.hasVectors}
-                        <p class="strategy-hint">
-                            Indexá vectores en <a href="/ingest">Cargar</a> para habilitar búsqueda híbrida.
-                        </p>
+                            <option value="Fts">Full Text Search (solo texto)</option>
+                            <option value="ReciprocalRankFusion">Híbrida (FTS + Vectores)</option>
+                        </select>
+                    </div>
+
+                    {#if showHybridControls}
+                        <div class="search-group">
+                            <label for="k">N° de Vecinos:</label>
+                            <input
+                                type="number"
+                                id="k"
+                                name="k"
+                                min="1"
+                                max="4096"
+                                value={$model.k}
+                                oninput={(e) =>
+                                    dispatch({
+                                        type: "SET_K",
+                                        k: Number(
+                                            (e.currentTarget as HTMLInputElement)
+                                                .value,
+                                        ),
+                                    })}
+                            />
+                        </div>
+
+                        <div class="search-group">
+                            <label for="balance">Pesos:</label>
+                            <input
+                                type="range"
+                                id="balance"
+                                min="0"
+                                max="100"
+                                value={$model.pesoFts}
+                                oninput={(e) =>
+                                    dispatch({
+                                        type: "SET_BALANCE",
+                                        pesoFts: Number(
+                                            (e.currentTarget as HTMLInputElement)
+                                                .value,
+                                        ),
+                                    })}
+                            />
+                            <p>
+                                FTS: {$model.pesoFts} | Semantic: {$model.pesoSemantic}
+                            </p>
+                        </div>
                     {/if}
-                </div>
-
-                {#if showHybridControls}
-                    <div class="search-group">
-                        <label for="k">N° de Vecinos:</label>
-                        <input
-                            type="number"
-                            id="k"
-                            name="k"
-                            min="1"
-                            max="4096"
-                            value={$model.k}
-                            oninput={(e) =>
-                                dispatch({
-                                    type: "SET_K",
-                                    k: Number(
-                                        (e.currentTarget as HTMLInputElement)
-                                            .value,
-                                    ),
-                                })}
-                        />
-                    </div>
-
-                    <div class="search-group">
-                        <label for="balance">Pesos:</label>
-                        <input
-                            type="range"
-                            id="balance"
-                            min="0"
-                            max="100"
-                            value={$model.pesoFts}
-                            oninput={(e) =>
-                                dispatch({
-                                    type: "SET_BALANCE",
-                                    pesoFts: Number(
-                                        (e.currentTarget as HTMLInputElement)
-                                            .value,
-                                    ),
-                                })}
-                        />
-                        <p>
-                            FTS: {$model.pesoFts} | Semantic: {$model.pesoSemantic}
-                        </p>
-                    </div>
                 {/if}
+
+                <div class="search-group">
+                    <label for="limit">Límite de resultados:</label>
+                    <input
+                        type="number"
+                        id="limit"
+                        name="limit"
+                        min="1"
+                        placeholder="Por defecto"
+                        value={$model.limit ?? ""}
+                        oninput={(e) => {
+                            const raw = (e.currentTarget as HTMLInputElement).value.trim();
+                            dispatch({
+                                type: "SET_LIMIT",
+                                limit: raw === "" ? null : Number(raw),
+                            });
+                        }}
+                    />
+                </div>
             </div>
 
             <div class="search-group search-bar full-width">
@@ -187,18 +228,18 @@ function handleSubmit(event: SubmitEvent) {
 
             {#if $model.error}
                 <div class="error-box">
-                    <p>{renderSearchError($model.error)}</p>
+                    <p>{$model.error}</p>
                 </div>
             {/if}
 
             <div class="button-container">
-                {#if $model.isStreaming}
+                {#if $model.isLoading}
                     <button
                         type="button"
                         class="btn btn-cancel"
                         onclick={() => dispatch({ type: "SEARCH_CANCELLED" })}
                     >
-                        Cancelar ({$model.rows.length} resultados)
+                        Cancelar
                     </button>
                 {:else}
                     <button type="submit" class="btn search-button">
@@ -212,7 +253,7 @@ function handleSubmit(event: SubmitEvent) {
                     disabled={downloadDisabled}
                     onclick={() => dispatch({ type: "DOWNLOAD_CSV_REQUESTED" })}
                 >
-                    Descargar {downloadCount} elementos ({downloadWeight})
+                    {downloadSummary}
                 </button>
 
                 <button
@@ -305,7 +346,7 @@ function handleSubmit(event: SubmitEvent) {
     </div>
 
     <div>
-        {#if $model.hasSearched && !$model.isStreaming && !$model.error && $model.rows.length === 0}
+        {#if $model.hasSearched && !$model.isLoading && !$model.error && $model.rows.length === 0}
             <section class="empty-results-card">
                 <h2>Sin resultados para "{$model.query}"</h2>
                 <p>
@@ -325,18 +366,28 @@ function handleSubmit(event: SubmitEvent) {
 
         <Table
             columns={$model.columns}
+            columnOrder={$model.columnOrder}
             rows={visibleRows}
             statusMessage={$model.statusMessage}
-            isStreaming={$model.isStreaming}
-            streamingCount={$model.rows.length}
+            isLoading={$model.isLoading}
             page={$model.page}
             totalPages={pageCount}
             rowOffset={$model.page * PAGE_SIZE}
             expandedCells={$model.expandedCells}
-            selectedHeader={$model.selectedHeader}
+            hiddenColumnIndices={$model.hiddenColumnIndices}
+            selectedColumns={$model.selectedColumns}
+            selectedRows={$model.selectedRows}
             onPageChange={(page) => dispatch({ type: "SET_PAGE", page })}
-            onSelectColumn={(columnIndex) =>
-                dispatch({ type: "SELECT_COLUMN", columnIndex })}
+            onToggleColumn={(columnIndex) =>
+                dispatch({ type: "TOGGLE_COLUMN", columnIndex })}
+            onToggleColumnVisibility={(columnIndex) =>
+                dispatch({ type: "TOGGLE_COLUMN_VISIBILITY", columnIndex })}
+            onReorderColumn={(fromColIndex, toColIndex) =>
+                dispatch({ type: "REORDER_COLUMN", fromColIndex, toColIndex })}
+            onResetColumnOrder={() => dispatch({ type: "RESET_COLUMN_ORDER" })}
+            onToggleRow={(rowIndex, shiftKey) =>
+                dispatch({ type: "TOGGLE_ROW", rowIndex, shiftKey })}
+            onTogglePageRows={() => dispatch({ type: "TOGGLE_PAGE_ROWS" })}
             onToggleCell={(key) => dispatch({ type: "TOGGLE_CELL", key })}
             onInspectRow={(rowIndex) =>
                 dispatch({ type: "OPEN_ROW_DRAWER", rowIndex })}
@@ -399,10 +450,45 @@ function handleSubmit(event: SubmitEvent) {
     .context-summary {
         display: flex;
         align-items: center;
-        gap: 0.45rem;
+        gap: 0.55rem;
         flex-wrap: wrap;
         font-size: 0.85rem;
         color: var(--my-dark-gray);
+    }
+
+    .inline-doc-picker {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        margin: 0;
+        font-weight: 600;
+        color: var(--my-dark-gray);
+    }
+
+    .inline-doc-picker select {
+        width: auto;
+        min-width: 11rem;
+        padding: 0.3rem 0.6rem;
+        font-size: 0.85rem;
+        font-weight: 600;
+        background: white;
+        border: 1px solid #cbd2d9;
+        border-radius: 6px;
+        color: var(--my-dark-gray);
+    }
+
+    .mode-badge {
+        font-size: 0.75rem;
+        font-weight: 600;
+        padding: 0.16rem 0.55rem;
+        border-radius: 999px;
+        background: #e9edf2;
+        color: var(--my-dark-gray);
+    }
+
+    .mode-badge.hybrid {
+        background: #e2efe7;
+        color: var(--my-dark-green);
     }
 
     .dot {
@@ -443,17 +529,6 @@ function handleSubmit(event: SubmitEvent) {
         border-color: #a8d5ba;
         background: #eef8f2;
         color: var(--my-dark-green);
-    }
-
-    .strategy-hint {
-        margin-top: 0.35rem;
-        font-size: 0.78rem;
-        color: var(--my-mid-gray);
-    }
-
-    .strategy-hint a {
-        color: var(--my-dark-green);
-        font-weight: 600;
     }
 
     .empty-results-card {

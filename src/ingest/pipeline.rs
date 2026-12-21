@@ -40,6 +40,7 @@ pub struct IngestOptions {
     pub name: Option<String>,
     pub embed_cols: Vec<String>,
     pub unique_cols: Vec<String>,
+    pub include_cols: Vec<String>,
     pub force: bool,
     pub strategy: IngestStrategy,
     pub base_delay_ms: u64,
@@ -53,6 +54,7 @@ impl Default for IngestOptions {
             name: None,
             embed_cols: Vec::new(),
             unique_cols: Vec::new(),
+            include_cols: Vec::new(),
             force: false,
             strategy: IngestStrategy::Fts,
             base_delay_ms: 2000,
@@ -104,6 +106,7 @@ pub fn ingest(
         &inputs,
         &options.embed_cols,
         &options.unique_cols,
+        &options.include_cols,
     )?;
 
     if options.force {

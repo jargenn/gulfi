@@ -1,32 +1,22 @@
 import { refreshCatalog, selectDocument } from "../catalog/effects";
+import {
+	formatApiError,
+	formatThrownError,
+	readResponseError,
+} from "../errors/format";
 import { type Cleanup, createRuntime, type Dispatch } from "../tea/runtime";
 import {
 	buildIngestFormData,
 	buildPreviewFormData,
 	type IngestCmd,
-	type IngestPreview,
-	type IngestReport,
-	init,
 	type IngestMsg,
+	type IngestPreview,
+	type IngestStreamEvent,
+	init,
 	update,
 } from "./state";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
-
-async function readErrorMessage(response: Response): Promise<string> {
-	try {
-		const text = await response.text();
-		if (!text) return `Request failed (${response.status})`;
-		try {
-			const parsed = JSON.parse(text);
-			return parsed.error ?? parsed.message ?? text;
-		} catch {
-			return text;
-		}
-	} catch {
-		return `Request failed (${response.status})`;
-	}
-}
 
 function executeIngestCmd(
 	cmd: IngestCmd,
@@ -39,12 +29,12 @@ function executeIngestCmd(
 				try {
 					const response = await fetch(`${apiUrl}/api/ingest/preview`, {
 						method: "POST",
-						body: buildPreviewFormData(cmd.files),
+						body: buildPreviewFormData(cmd.files, cmd.folderName),
 						signal: controller.signal,
 					});
 
 					if (!response.ok) {
-						const error = await readErrorMessage(response);
+						const error = await readResponseError(response, "preview_files");
 						dispatch({ type: "PREVIEW_FAILED", error });
 						return;
 					}
@@ -53,9 +43,10 @@ function executeIngestCmd(
 					dispatch({ type: "PREVIEW_SUCCEEDED", preview });
 				} catch (err) {
 					if (controller.signal.aborted) return;
-					const error =
-						err instanceof Error ? err.message : "Failed to preview files";
-					dispatch({ type: "PREVIEW_FAILED", error });
+					dispatch({
+						type: "PREVIEW_FAILED",
+						error: formatThrownError(err, "preview_files"),
+					});
 				}
 			})();
 			return () => controller.abort();
@@ -63,39 +54,90 @@ function executeIngestCmd(
 
 		case "SUBMIT_INGEST": {
 			const controller = new AbortController();
-			const timer = window.setInterval(() => {
-				dispatch({ type: "SUBMIT_PROGRESS_TICK" });
-			}, 220);
 
 			void (async () => {
 				try {
-					const response = await fetch(`${apiUrl}/api/ingest`, {
+					const response = await fetch(`${apiUrl}/api/ingest/stream`, {
 						method: "POST",
 						body: buildIngestFormData(cmd.payload),
 						signal: controller.signal,
 					});
 
 					if (!response.ok) {
-						const error = await readErrorMessage(response);
+						const error = await readResponseError(response, "ingest_dataset");
 						dispatch({ type: "SUBMIT_FAILED", error });
 						return;
 					}
 
-					const report: IngestReport = await response.json();
-					dispatch({ type: "SUBMIT_SUCCEEDED", report });
+					if (!response.body) {
+						dispatch({
+							type: "SUBMIT_FAILED",
+							error: formatApiError(null, "ingest_dataset"),
+						});
+						return;
+					}
+
+					const reader = response.body.getReader();
+					const decoder = new TextDecoder();
+					let buffer = "";
+					let finished = false;
+
+					const handleLine = (rawLine: string) => {
+						const trimmed = rawLine.trim();
+						if (!trimmed) return;
+						let event: IngestStreamEvent;
+						try {
+							event = JSON.parse(trimmed) as IngestStreamEvent;
+						} catch {
+							return;
+						}
+						if (event.type === "done") {
+							finished = true;
+							dispatch({ type: "SUBMIT_SUCCEEDED", report: event.report });
+						} else if (event.type === "error") {
+							finished = true;
+							dispatch({
+								type: "SUBMIT_FAILED",
+								error: formatApiError(event, "ingest_dataset"),
+							});
+						} else {
+							dispatch({ type: "INGEST_EVENT", event });
+						}
+					};
+
+					while (true) {
+						const { done, value } = await reader.read();
+						if (done) break;
+						buffer += decoder.decode(value, { stream: true });
+						const lines = buffer.split("\n");
+						buffer = lines.pop() ?? "";
+						for (const line of lines) {
+							handleLine(line);
+						}
+					}
+
+					buffer += decoder.decode();
+					if (buffer.trim()) {
+						handleLine(buffer);
+					}
+
+					if (!finished) {
+						dispatch({
+							type: "SUBMIT_FAILED",
+							error: formatApiError(null, "ingest_dataset"),
+						});
+					}
 				} catch (err) {
 					if (controller.signal.aborted) return;
-					const error =
-						err instanceof Error ? err.message : "Failed to ingest dataset";
-					dispatch({ type: "SUBMIT_FAILED", error });
-				} finally {
-					window.clearInterval(timer);
+					dispatch({
+						type: "SUBMIT_FAILED",
+						error: formatThrownError(err, "ingest_dataset"),
+					});
 				}
 			})();
 
 			return () => {
 				controller.abort();
-				window.clearInterval(timer);
 			};
 		}
 

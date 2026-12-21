@@ -1,5 +1,6 @@
 import { get } from "svelte/store";
 import { selectedDocument } from "../../stores";
+import { formatThrownError, readResponseError } from "../errors/format";
 import { type Cleanup, createRuntime, type Dispatch } from "../tea/runtime";
 import type { History } from "../types";
 import {
@@ -32,7 +33,7 @@ function executeHistoryCmd(
 					if (!response.ok) {
 						dispatch({
 							type: "LOAD_FAILED",
-							error: `Failed to fetch history (${response.status})`,
+							error: await readResponseError(response, "fetch_history"),
 						});
 						return;
 					}
@@ -42,8 +43,7 @@ function executeHistoryCmd(
 					if (controller.signal.aborted) return;
 					dispatch({
 						type: "LOAD_FAILED",
-						error:
-							err instanceof Error ? err.message : "Failed to fetch history",
+						error: formatThrownError(err, "fetch_history"),
 					});
 				}
 			})();
@@ -61,7 +61,7 @@ function executeHistoryCmd(
 					if (!response.ok) {
 						dispatch({
 							type: "DELETE_FAILED",
-							error: "Failed to delete history item",
+							error: await readResponseError(response, "delete_history"),
 						});
 						return;
 					}
@@ -70,10 +70,7 @@ function executeHistoryCmd(
 					if (controller.signal.aborted) return;
 					dispatch({
 						type: "DELETE_FAILED",
-						error:
-							err instanceof Error
-								? err.message
-								: "Failed to delete history item",
+						error: formatThrownError(err, "delete_history"),
 					});
 				}
 			})();
@@ -129,7 +126,7 @@ export function createFloatingHistoryRuntime(
 						if (!response.ok) {
 							dispatch({
 								type: "LOAD_FAILED",
-								error: `Failed to fetch history (${response.status})`,
+								error: await readResponseError(response, "fetch_history"),
 							});
 							return;
 						}
@@ -139,8 +136,7 @@ export function createFloatingHistoryRuntime(
 						if (controller.signal.aborted) return;
 						dispatch({
 							type: "LOAD_FAILED",
-							error:
-								err instanceof Error ? err.message : "Failed to fetch history",
+							error: formatThrownError(err, "fetch_history"),
 						});
 					}
 				})();
@@ -158,7 +154,7 @@ export function createFloatingHistoryRuntime(
 						if (!response.ok) {
 							dispatch({
 								type: "DELETE_FAILED",
-								error: "Failed to delete history item",
+								error: await readResponseError(response, "delete_history"),
 							});
 							return;
 						}
@@ -167,10 +163,7 @@ export function createFloatingHistoryRuntime(
 						if (controller.signal.aborted) return;
 						dispatch({
 							type: "DELETE_FAILED",
-							error:
-								err instanceof Error
-									? err.message
-									: "Failed to delete history item",
+							error: formatThrownError(err, "delete_history"),
 						});
 					}
 				})();

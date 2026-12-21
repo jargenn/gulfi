@@ -149,6 +149,7 @@
                 cargo-deny
                 cargo-edit
                 cargo-watch
+                cargo-machete
                 cargo-outdated
                 hyperfine
               ]

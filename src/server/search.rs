@@ -1,12 +1,9 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    convert::Infallible,
     fmt::Write as _,
     sync::Arc,
 };
 
-use axum::response::{Sse, sse::Event};
-use futures::Stream;
 use crate::ingest::Document;
 use crate::query::{Constraint, Filter, Query};
 use crate::types::SearchStrategy;
@@ -30,7 +27,6 @@ pub struct SearchParams {
     pub peso_semantic: f32,
     #[serde(rename = "k")]
     pub k_neighbors: u64,
-    pub batch_size: Option<usize>,
     /// Optional JSON-encoded `Vec<crate::query::Filter>` for structured UI filters.
     pub filters: Option<String>,
     /// Optional maximum number of rows for FTS searches (defaults to 100).
@@ -57,72 +53,32 @@ impl ToSql for SqlParam {
 }
 
 #[instrument(name = "searching", skip(state, client, params), fields(source = tracing::field::Empty))]
-pub async fn search_stream(
+pub async fn run_search(
     state: ServerState,
     client: Client,
     params: SearchParams,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let state = state.clone();
-    let client = client.clone();
+) -> Result<SearchResult, HttpError> {
+    let search = prepare_search(&state, &params).await?;
 
-    let s = async_stream::stream! {
-        let search_result = match prepare_search(&state, &params).await {
-            Ok(res) => res,
-            Err(e) => {
-                let error_msg = StreamMessage::Error { msg: e.to_string() };
-                yield Ok(Event::default().data(
-                    serde_json::to_string(&error_msg).expect("Failed to serialize error msg"),
-                ));
-                return;
-            }
-        };
+    let query_emb = {
+        let span = info_span!("query.embedding");
+        let _guard = span.enter();
 
-        let mut row_count = 0;
-        match stream_results(
-            search_result,
-            client,
-            state,
-            params.batch_size.unwrap_or(10),
-        )
-        .await
-        {
-            Ok(mut result_stream) => {
-                while let Some(result) = result_stream.recv().await {
-                    match result {
-                        Ok(msg) => {
-                            if let StreamMessage::Rows { data } = &msg {
-                                row_count += data.len();
-                            }
-                            yield Ok(Event::default().data(
-                                serde_json::to_string(&msg).expect("Failed to serialize message"),
-                            ));
-                        }
-                        Err(err) => {
-                            let error_msg = StreamMessage::Error { msg: err.to_string() };
-                            yield Ok(Event::default().data(
-                                serde_json::to_string(&error_msg)
-                                    .expect("Failed to serialize error msg"),
-                            ));
-                            break;
-                        }
-                    }
-                }
-            }
-            Err(err) => {
-                let error_msg = StreamMessage::Error { msg: err.to_string() };
-                yield Ok(Event::default().data(
-                    serde_json::to_string(&error_msg).expect("Failed to serialize error msg"),
-                ));
-            }
-        }
-
-        let complete = StreamMessage::Complete { total_sent: row_count };
-        yield Ok(Event::default().data(
-            serde_json::to_string(&complete).expect("Failed to serialize complete message"),
-        ));
+        state
+            .get_embeddings(&search.query.query, &client, search.strategy, &span)
+            .await?
+            .into_inner()
     };
 
-    Sse::new(s)
+    state
+        .with_db(move |conn| {
+            let span = info_span!("search.query");
+            let _guard = span.enter();
+            let res = execute_search(conn, &search, query_emb)?;
+            record_search_history(conn, &search);
+            Ok(res)
+        })
+        .await
 }
 
 async fn prepare_search(
@@ -165,75 +121,21 @@ async fn prepare_search(
 
     validate_and_canonicalize_constraints(&document, &mut query)?;
 
+    let default_limit = match params.strategy {
+        SearchStrategy::Fts => DEFAULT_FTS_LIMIT,
+        SearchStrategy::ReciprocalRankFusion => params.k_neighbors.max(1) as i64,
+    };
+
     Ok(StreamSearch {
         document,
+        raw_query: params.search_str.trim().to_owned(),
         query,
         strategy: params.strategy,
         k_neighbors: params.k_neighbors,
         weight_fts: params.peso_fts,
         weight_vec: params.peso_semantic,
-        limit: params.limit.map(|l| l as i64).unwrap_or(DEFAULT_FTS_LIMIT),
+        limit: params.limit.filter(|&l| l > 0).map(|l| l as i64).unwrap_or(default_limit),
     })
-}
-
-async fn stream_results(
-    search: StreamSearch,
-    client: Client,
-    state: ServerState,
-    batch_size: usize,
-) -> eyre::Result<tokio::sync::mpsc::Receiver<Result<StreamMessage, eyre::Error>>> {
-    let query_emb = {
-        let span = info_span!("query.embedding");
-        let _guard = span.enter();
-
-        state
-            .get_embeddings(&search.query.query, &client, search.strategy, &span)
-            .await?
-            .into_inner()
-    };
-
-    let (result_tx, result_rx) =
-        tokio::sync::mpsc::channel::<Result<StreamMessage, eyre::Error>>(batch_size * 2);
-
-    tokio::spawn(async move {
-        let search_result = state
-            .with_db(move |conn| {
-                let span = info_span!("search.query");
-                let _guard = span.enter();
-                execute_search(conn, &search, query_emb)
-            })
-            .await;
-
-        let search_result = match search_result {
-            Ok(res) => res,
-            Err(err) => {
-                let _ = result_tx.send(Err(eyre::eyre!("{err}"))).await;
-                return;
-            }
-        };
-
-        if result_tx
-            .send(Ok(StreamMessage::Metadata { columns: search_result.columns }))
-            .await
-            .is_err()
-        {
-            return;
-        }
-
-        let batch_size = batch_size.max(1);
-        let mut iter = search_result.rows.into_iter();
-        loop {
-            let batch: Vec<Vec<String>> = iter.by_ref().take(batch_size).collect();
-            if batch.is_empty() {
-                break;
-            }
-            if result_tx.send(Ok(StreamMessage::Rows { data: batch })).await.is_err() {
-                break;
-            }
-        }
-    });
-
-    Ok(result_rx)
 }
 
 /// Builds a safe FTS5 MATCH expression from user input:
@@ -291,7 +193,7 @@ pub fn build_fts_match_expr(raw: &str) -> String {
 
 const RRF_K: f64 = 60.0;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SearchResult {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<String>>,
@@ -330,6 +232,33 @@ fn execute_fts_search(conn: &Connection, search: &StreamSearch) -> Result<Search
         })?;
 
     Ok(SearchResult { columns, rows })
+}
+
+fn record_search_history(conn: &Connection, search: &StreamSearch) {
+    let raw = search.raw_query.trim();
+    if raw.is_empty() {
+        return;
+    }
+    let _ = crate::ingest::setup_base_tables(conn);
+    let _ = conn.execute(
+        "INSERT INTO historial (query, strategy, doc, peso_fts, peso_semantic, neighbors, timestamp)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, CURRENT_TIMESTAMP)
+         ON CONFLICT(query) DO UPDATE SET
+            strategy = excluded.strategy,
+            doc = excluded.doc,
+            peso_fts = excluded.peso_fts,
+            peso_semantic = excluded.peso_semantic,
+            neighbors = excluded.neighbors,
+            timestamp = CURRENT_TIMESTAMP",
+        rusqlite::params![
+            raw,
+            search.strategy,
+            search.document.name,
+            search.weight_fts,
+            search.weight_vec,
+            search.k_neighbors as i64,
+        ],
+    );
 }
 
 pub fn build_fts_query(search: &StreamSearch) -> (String, Vec<(String, SqlParam)>) {
@@ -378,12 +307,13 @@ fn execute_rrf_search(
     let doc_fields: Vec<&str> =
         search.document.fields.iter().map(|field| field.name.as_str()).collect();
 
-    let mut columns: Vec<String> = doc_fields.iter().map(|f| (*f).to_owned()).collect();
+    let mut columns: Vec<String> = Vec::with_capacity(doc_fields.len() + 6);
+    columns.push("score".to_owned());
+    columns.extend(doc_fields.iter().map(|f| (*f).to_owned()));
     columns.extend([
         "input".to_owned(),
         "vec_rank".to_owned(),
         "fts_rank".to_owned(),
-        "combined_rank".to_owned(),
         "vec_distance".to_owned(),
         "fts_score".to_owned(),
     ]);
@@ -473,6 +403,9 @@ fn execute_rrf_search(
         .collect();
 
     ranked.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    if search.limit > 0 {
+        ranked.truncate(search.limit as usize);
+    }
 
     // 4. Fetch display columns for matched row_ids in a single SQLite query
     let mut fields_select = String::new();
@@ -510,12 +443,14 @@ fn execute_rrf_search(
 
     let mut out_rows = Vec::with_capacity(ranked.len());
     for (row_id, entry, combined_rank) in ranked {
-        let Some(mut vals) = row_fields_map.remove(&row_id) else {
+        let Some(field_vals) = row_fields_map.remove(&row_id) else {
             continue;
         };
+        let mut vals = Vec::with_capacity(field_vals.len() + 5);
+        vals.push(format!("{combined_rank:.3}"));
+        vals.extend(field_vals);
         vals.push(entry.vec_rank.map_or_else(String::new, |r| r.to_string()));
         vals.push(entry.fts_rank.map_or_else(String::new, |r| r.to_string()));
-        vals.push(format!("{combined_rank:.3}"));
         vals.push(entry.vec_distance.map_or_else(String::new, |d| format!("{d:.3}")));
         vals.push(entry.fts_score.map_or_else(String::new, |s| format!("{s:.3}")));
         out_rows.push(vals);
@@ -629,23 +564,11 @@ fn validate_and_canonicalize_constraints(
 
 pub struct StreamSearch {
     pub document: Document,
+    pub raw_query: String,
     pub query: Query,
     pub strategy: SearchStrategy,
     pub k_neighbors: u64,
     pub weight_fts: f32,
     pub weight_vec: f32,
     pub limit: i64,
-}
-
-#[derive(Serialize)]
-#[serde(tag = "type")]
-enum StreamMessage {
-    #[serde(rename = "metadata")]
-    Metadata { columns: Vec<String> },
-    #[serde(rename = "rows")]
-    Rows { data: Vec<Vec<String>> },
-    #[serde(rename = "complete")]
-    Complete { total_sent: usize },
-    #[serde(rename = "error")]
-    Error { msg: String },
 }

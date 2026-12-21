@@ -21,3 +21,6 @@ pub use documents::*;
 
 mod ingest;
 pub use ingest::*;
+
+mod config;
+pub use config::*;

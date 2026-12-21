@@ -62,6 +62,7 @@ pub struct ApplicationSettings {
     pub port: u16,
     pub host: IpAddr,
     pub log_level: String,
+    pub log_file: PathBuf,
     pub open_browser: bool,
 }
 
@@ -72,6 +73,7 @@ impl Default for ApplicationSettings {
             port: 3000,
             host: IpAddr::V4(Ipv4Addr::LOCALHOST),
             log_level: "info".to_owned(),
+            log_file: PathBuf::from("./gulfi.log"),
             open_browser: false,
         }
     }

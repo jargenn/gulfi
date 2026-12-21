@@ -5,30 +5,39 @@ import {
 	deleteDocument,
 	selectDocument,
 } from "../lib/catalog/effects";
-import { indexModeLabel } from "../lib/catalog/state";
+import { formatBytes, indexModeLabel } from "../lib/catalog/state";
 import { createIngestRuntime } from "../lib/ingest/effects";
+import {
+	extractDroppedFiles,
+	filterSupportedFiles,
+} from "../lib/ingest/files";
 import {
 	canSubmit,
 	type IngestStrategy,
+	progressStageLabel,
 	SUPPORTED_EXTENSIONS,
+	visibleColumns,
 } from "../lib/ingest/state";
 
 const { model, dispatch, destroy } = createIngestRuntime();
 onDestroy(destroy);
 
 let fileInput: HTMLInputElement | undefined = $state();
+let folderInput: HTMLInputElement | undefined = $state();
 let confirmingDeleteName = $state<string | null>(null);
 const submitEnabled = $derived(canSubmit($model));
 
-function onDrop(event: DragEvent) {
+async function onDrop(event: DragEvent) {
 	event.preventDefault();
 	dispatch({ type: "DRAG_LEAVE" });
-	if (event.dataTransfer?.files?.length) {
-		dispatch({
-			type: "FILES_SELECTED",
-			files: Array.from(event.dataTransfer.files),
-		});
-	}
+	if (!event.dataTransfer) return;
+	const extracted = await extractDroppedFiles(event.dataTransfer);
+	dispatch({
+		type: "FILES_SELECTED",
+		files: extracted.files,
+		skipped: extracted.skipped,
+		folderName: extracted.folderName,
+	});
 }
 
 function onDragOver(event: DragEvent) {
@@ -39,7 +48,13 @@ function onDragOver(event: DragEvent) {
 function onFileInputChange(event: Event) {
 	const input = event.currentTarget as HTMLInputElement;
 	if (input.files?.length) {
-		dispatch({ type: "FILES_SELECTED", files: Array.from(input.files) });
+		const extracted = filterSupportedFiles(input.files);
+		dispatch({
+			type: "FILES_SELECTED",
+			files: extracted.files,
+			skipped: extracted.skipped,
+			folderName: extracted.folderName,
+		});
 		input.value = "";
 	}
 }
@@ -78,6 +93,14 @@ function onFileInputChange(event: Event) {
 				accept={SUPPORTED_EXTENSIONS.join(",")}
 				onchange={onFileInputChange}
 			/>
+			<input
+				bind:this={folderInput}
+				class="hidden"
+				type="file"
+				multiple
+				webkitdirectory
+				onchange={onFileInputChange}
+			/>
 			<div class="drop-icon" aria-hidden="true">
 				<svg
 					xmlns="http://www.w3.org/2000/svg"
@@ -95,10 +118,22 @@ function onFileInputChange(event: Event) {
 					<line x1="12" x2="12" y1="3" y2="15" />
 				</svg>
 			</div>
-			<h2>Arrastrá archivos aquí o hacé clic para elegir</h2>
+			<h2>Arrastrá archivos o una carpeta aquí</h2>
 			<p class="hint">
-				Formatos soportados: {SUPPORTED_EXTENSIONS.join(", ")} (uno o varios archivos)
+				Formatos soportados: {SUPPORTED_EXTENSIONS.join(", ")} (uno o varios archivos combinados en un solo dataset)
 			</p>
+			<div class="drop-actions">
+				<button
+					type="button"
+					class="btn search-button"
+					onclick={(e) => {
+						e.stopPropagation();
+						fileInput?.click();
+					}}
+				>
+					Elegir archivos
+				</button>
+			</div>
 		</section>
 
 		{#if $model.error}
@@ -128,7 +163,8 @@ function onFileInputChange(event: Event) {
 								<strong>{doc.name}</strong>
 								<span class="muted">
 									{doc.row_count} {doc.row_count === 1 ? "fila" : "filas"} &middot;
-									{doc.fields.length} {doc.fields.length === 1 ? "columna" : "columnas"}
+									{doc.fields.length} {doc.fields.length === 1 ? "columna" : "columnas"} &middot;
+									{formatBytes(doc.size_bytes)}
 								</span>
 								<span class="pill" class:pill-embed={doc.vec_count > 0} class:pill-unique={doc.vec_count === 0}>
 									{indexModeLabel(doc)}
@@ -214,6 +250,45 @@ function onFileInputChange(event: Event) {
 				<div class="banner banner-error" role="alert">{$model.error}</div>
 			{/if}
 
+			{#if $model.skippedFiles > 0}
+				<div class="banner banner-info">
+					Se ignoraron {$model.skippedFiles}
+					{$model.skippedFiles === 1 ? "archivo no soportado" : "archivos no soportados"}.
+				</div>
+			{/if}
+
+			{#if $model.preview.schemas_differ}
+				<div class="banner banner-info">
+					Los archivos tienen columnas distintas. Elegí qué columnas incluir y embeber por archivo; las filas que no tengan una columna quedarán vacías.
+				</div>
+				<div class="file-tabs" role="tablist" aria-label="Archivos del lote">
+					{#each $model.preview.file_profiles as fp (fp.filename)}
+						<button
+							type="button"
+							role="tab"
+							aria-selected={$model.activeFileTab === fp.filename}
+							class="file-tab"
+							class:active-tab={$model.activeFileTab === fp.filename}
+							onclick={() => dispatch({ type: "SET_FILE_TAB", tab: fp.filename })}
+						>
+							{fp.filename}
+							<span class="tab-count">{fp.columns.length}</span>
+						</button>
+					{/each}
+					<button
+						type="button"
+						role="tab"
+						aria-selected={$model.activeFileTab === "all"}
+						class="file-tab"
+						class:active-tab={$model.activeFileTab === "all"}
+						onclick={() => dispatch({ type: "SET_FILE_TAB", tab: "all" })}
+					>
+						Todas (unión)
+						<span class="tab-count">{$model.preview.profile.columns.length}</span>
+					</button>
+				</div>
+			{/if}
+
 			<div class="controls-grid">
 				<div class="field">
 					<label for="dataset-name">Nombre del dataset</label>
@@ -244,8 +319,6 @@ function onFileInputChange(event: Event) {
 					>
 						<option value="fts">Solo FTS (rápido, local)</option>
 						<option value="all">FTS + Vectores (híbrido)</option>
-						<option value="vector">Solo vectores</option>
-						<option value="none">Solo filas (sin índice)</option>
 					</select>
 				</div>
 
@@ -265,6 +338,7 @@ function onFileInputChange(event: Event) {
 				<table class="schema-table">
 					<thead>
 						<tr>
+							<th class="col-check">Incluir</th>
 							<th class="col-check">Embeber</th>
 							<th class="col-check">Única</th>
 							<th>Columna</th>
@@ -273,8 +347,17 @@ function onFileInputChange(event: Event) {
 						</tr>
 					</thead>
 					<tbody>
-						{#each $model.preview.profile.columns as col (col.name)}
-							<tr>
+						{#each visibleColumns($model) as col (col.name)}
+							<tr class:row-excluded={!$model.includeCols.includes(col.name)}>
+								<td class="col-check">
+									<input
+										type="checkbox"
+										aria-label={`Incluir ${col.name}`}
+										checked={$model.includeCols.includes(col.name)}
+										onchange={() =>
+											dispatch({ type: "TOGGLE_INCLUDE_COL", col: col.name })}
+									/>
+								</td>
 								<td class="col-check">
 									<input
 										type="checkbox"
@@ -350,24 +433,67 @@ function onFileInputChange(event: Event) {
 		<section class="panel status-panel">
 			<h2>Cargando "{$model.datasetName}"...</h2>
 			<p class="muted">
-				Estrategia: <strong>{$model.strategy}</strong> &middot; Columnas:
-				<strong>{$model.embedCols.join(", ")}</strong>
+				{progressStageLabel($model.progress, $model.files.length)}
 			</p>
 			<div
 				class="progress-track"
 				role="progressbar"
-				aria-valuenow={Math.round($model.progress)}
+				aria-valuenow={$model.progress.percent}
 				aria-valuemin={0}
 				aria-valuemax={100}
 			>
-				<div class="progress-bar" style={`width: ${$model.progress}%`}></div>
+				<div
+					class="progress-bar"
+					style={`width: ${$model.progress.percent}%`}
+				></div>
 			</div>
-			<p class="muted progress-caption">{Math.round($model.progress)}%</p>
+			<p class="muted progress-caption">{$model.progress.percent}%</p>
+
+			<div class="live-metrics">
+				<span>
+					Archivos: <strong>{$model.progress.filesDone}/{$model.files.length}</strong>
+				</span>
+				{#if $model.progress.rowsLoaded > 0}
+					<span>
+						Filas leídas: <strong>{$model.progress.rowsLoaded}</strong>
+					</span>
+				{/if}
+				{#if $model.progress.vecTotalChunks > 0}
+					<span>
+						Embeddings:
+						<strong>
+							{$model.progress.vecCompletedChunks}/{$model.progress.vecTotalChunks}
+							lotes
+						</strong>
+						({$model.progress.vecTotalRows} filas)
+					</span>
+				{/if}
+			</div>
+
+			{#if $model.progress.rateLimitNotice}
+				<div class="banner banner-info">{$model.progress.rateLimitNotice}</div>
+			{/if}
 		</section>
 	{:else if $model.step === "done"}
+		{@const failedChunks = $model.report.vec_stats?.failed_chunks ?? 0}
 		<section class="panel done-panel">
-			<div class="done-badge">Carga completa</div>
+			<div class="done-badge" class:done-badge-warn={failedChunks > 0}>
+				{failedChunks > 0 ? "Carga completa con advertencias" : "Carga completa"}
+			</div>
 			<h2>{$model.datasetName}</h2>
+
+			{#if failedChunks > 0}
+				<div class="banner banner-warn" role="status">
+					El dataset se creó correctamente y ya podés buscar en él, pero fallaron
+					<strong>{failedChunks}</strong>
+					{failedChunks === 1 ? "lote" : "lotes"} de embeddings.
+					{#if $model.report.vec_stats?.errors?.[0]}
+						<span class="warn-detail">
+							({$model.report.vec_stats.errors[0]})
+						</span>
+					{/if}
+				</div>
+			{/if}
 
 			<dl class="stats-grid">
 				<div class="stat-card">
@@ -460,6 +586,58 @@ function onFileInputChange(event: Event) {
 .hint {
 	font-size: 0.85rem;
 	color: var(--my-mid-gray);
+}
+
+.drop-actions {
+	margin-top: 1.25rem;
+	display: flex;
+	justify-content: center;
+	gap: 0.65rem;
+	flex-wrap: wrap;
+}
+
+.banner-info {
+	background: #eef5fc;
+	border: 1px solid #c6dcf5;
+	color: #1c4e80;
+}
+
+.file-tabs {
+	display: flex;
+	gap: 0.4rem;
+	flex-wrap: wrap;
+	margin-bottom: 1rem;
+}
+
+.file-tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	padding: 0.4rem 0.75rem;
+	font-size: 0.82rem;
+	font-weight: 600;
+	color: var(--my-dark-gray);
+	background: var(--my-light-gray);
+	border: 1px solid #d5dbe2;
+	border-radius: 6px;
+	cursor: pointer;
+}
+
+.file-tab.active-tab {
+	background: #e2efe7;
+	border-color: var(--my-green);
+	color: var(--my-dark-green);
+}
+
+.tab-count {
+	font-size: 0.72rem;
+	padding: 0.05rem 0.35rem;
+	border-radius: 999px;
+	background: rgba(0, 0, 0, 0.08);
+}
+
+.row-excluded {
+	opacity: 0.5;
 }
 
 .panel {
@@ -709,6 +887,16 @@ function onFileInputChange(event: Event) {
 	font-size: 0.8rem;
 }
 
+.live-metrics {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 0.5rem 1.25rem;
+	margin-top: 0.75rem;
+	font-size: 0.85rem;
+	color: var(--my-mid-gray);
+}
+
 .done-panel h2 {
 	font-size: 1.5rem;
 	margin: 0.5rem 0 1.25rem;
@@ -723,6 +911,26 @@ function onFileInputChange(event: Event) {
 	font-size: 0.8rem;
 	padding: 0.25rem 0.65rem;
 	border-radius: 999px;
+}
+
+.done-badge-warn {
+	background: #fef3c7;
+	color: #92400e;
+}
+
+.banner-warn {
+	background: #fffbeb;
+	border: 1px solid #f59e0b;
+	color: #92400e;
+	margin-bottom: 1.25rem;
+}
+
+.warn-detail {
+	display: block;
+	margin-top: 0.35rem;
+	font-family: "Roboto Mono", monospace;
+	font-size: 0.78rem;
+	word-break: break-word;
 }
 
 .stats-grid {

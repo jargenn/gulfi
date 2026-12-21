@@ -1,5 +1,6 @@
 import { get } from "svelte/store";
 import { activeDocumentStore } from "../catalog/effects";
+import { formatThrownError, readResponseError } from "../errors/format";
 import { type Cleanup, createRuntime, type Dispatch } from "../tea/runtime";
 import {
 	initSearch,
@@ -12,12 +13,12 @@ const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
 export function createSearchRuntime() {
 	const initialDoc = get(activeDocumentStore);
-	let activeEventSource: EventSource | null = null;
+	let activeController: AbortController | null = null;
 
-	function closeStream() {
-		if (activeEventSource) {
-			activeEventSource.close();
-			activeEventSource = null;
+	function cancelActiveSearch() {
+		if (activeController) {
+			activeController.abort();
+			activeController = null;
 		}
 	}
 
@@ -26,61 +27,51 @@ export function createSearchRuntime() {
 		dispatch: Dispatch<SearchMsg>,
 	): Cleanup | void {
 		switch (cmd.type) {
-			case "START_STREAM": {
-				closeStream();
-				const sseUrl = `${apiUrl}/api/search?${cmd.params.toString()}`;
-				const source = new EventSource(sseUrl);
-				activeEventSource = source;
-
-				source.onmessage = (event) => {
+			case "FETCH_SEARCH": {
+				cancelActiveSearch();
+				const controller = new AbortController();
+				activeController = controller;
+				void (async () => {
 					try {
-						const message = JSON.parse(event.data);
-						if (message.type === "metadata") {
+						const response = await fetch(
+							`${apiUrl}/api/search?${cmd.params.toString()}`,
+							{ signal: controller.signal },
+						);
+						if (!response.ok) {
 							dispatch({
-								type: "STREAM_METADATA",
-								columns: message.columns ?? [],
+								type: "SEARCH_FAILED",
+								error: await readResponseError(response, "search"),
 							});
-						} else if (message.type === "rows" && message.data) {
-							dispatch({ type: "STREAM_ROWS", rows: message.data });
-						} else if (message.type === "complete") {
-							dispatch({ type: "STREAM_COMPLETED" });
-						} else if (message.type === "error") {
-							dispatch({
-								type: "STREAM_ERROR",
-								error: {
-									err: message.msg ?? "Error en la búsqueda",
-									date: new Date().toISOString(),
-								},
-							});
+							return;
 						}
-					} catch {
-						// Ignore malformed SSE chunks
-					}
-				};
-
-				source.onerror = () => {
-					if (source.readyState === EventSource.CLOSED) {
-						dispatch({ type: "STREAM_COMPLETED" });
-					} else {
+						const data: { columns?: string[]; rows?: string[][] } =
+							await response.json();
 						dispatch({
-							type: "STREAM_ERROR",
-							error: {
-								err: "Error en la conexión SSE",
-								date: new Date().toISOString(),
-							},
+							type: "SEARCH_SUCCEEDED",
+							columns: data.columns ?? [],
+							rows: data.rows ?? [],
 						});
+					} catch (err) {
+						if (controller.signal.aborted) return;
+						dispatch({
+							type: "SEARCH_FAILED",
+							error: formatThrownError(err, "search"),
+						});
+					} finally {
+						if (activeController === controller) {
+							activeController = null;
+						}
 					}
-				};
-
+				})();
 				return () => {
-					if (activeEventSource === source) {
-						closeStream();
+					if (activeController === controller) {
+						cancelActiveSearch();
 					}
 				};
 			}
 
-			case "STOP_STREAM":
-				closeStream();
+			case "CANCEL_SEARCH":
+				cancelActiveSearch();
 				return;
 
 			case "FOCUS_SEARCH_INPUT":
@@ -118,7 +109,7 @@ export function createSearchRuntime() {
 						if (!response.ok) {
 							dispatch({
 								type: "SAVE_FAVORITE_FAILED",
-								error: "Error al guardar favorito",
+								error: await readResponseError(response, "save_favorite"),
 							});
 							return;
 						}
@@ -127,10 +118,7 @@ export function createSearchRuntime() {
 						if (controller.signal.aborted) return;
 						dispatch({
 							type: "SAVE_FAVORITE_FAILED",
-							error:
-								err instanceof Error
-									? err.message
-									: "Error al guardar favorito",
+							error: formatThrownError(err, "save_favorite"),
 						});
 					}
 				})();
@@ -186,7 +174,7 @@ export function createSearchRuntime() {
 		destroy: () => {
 			document.removeEventListener("keydown", handleKeydown, { capture: true });
 			unsubscribe();
-			closeStream();
+			cancelActiveSearch();
 			runtime.destroy();
 		},
 	};

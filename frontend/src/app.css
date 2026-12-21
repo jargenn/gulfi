@@ -144,7 +144,9 @@ aside li:hover {
 
 .main-content {
 	flex: 1;
+	min-width: 0;
 	overflow-y: auto;
+	overflow-x: hidden;
 	transition: width 160ms cubic-bezier(0.2, 0, 0, 1);
 }
 

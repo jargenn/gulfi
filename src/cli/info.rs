@@ -19,11 +19,9 @@ pub struct StartupInfo {
 
 impl StartupInfo {
     pub fn collect(db_path: Option<&Path>) -> Self {
-        let sqlite_version = db_path
-            .and_then(|p| open_connection(p).ok())
-            .and_then(|conn| {
-                conn.query_row("SELECT sqlite_version()", [], |row| row.get::<_, String>(0)).ok()
-            });
+        let sqlite_version = db_path.and_then(|p| open_connection(p).ok()).and_then(|conn| {
+            conn.query_row("SELECT sqlite_version()", [], |row| row.get::<_, String>(0)).ok()
+        });
 
         Self {
             version: env!("CARGO_PKG_VERSION"),
@@ -50,7 +48,8 @@ impl StartupInfo {
                 );
             }
             None => {
-                let _ = writeln!(out, "gulfi v{} ({}, {})", self.version, self.profile, self.target);
+                let _ =
+                    writeln!(out, "gulfi v{} ({}, {})", self.version, self.profile, self.target);
             }
         }
 
@@ -72,6 +71,5 @@ impl StartupInfo {
 }
 
 pub fn print_startup_info(db_path: Option<&Path>) {
-    let info = StartupInfo::collect(db_path);
-    eprint!("{}", info.format());
+    eprint!("{}", StartupInfo::collect(db_path).format())
 }

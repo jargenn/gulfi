@@ -1,3 +1,5 @@
+use crate::embeddings::EmbeddingClient;
+use crate::ingest::{open_connection, setup_base_tables};
 use axum::{
     BoxError, Extension, Router,
     body::Body,
@@ -9,8 +11,6 @@ use axum::{
 };
 use color_eyre::owo_colors::OwoColorize;
 use eyre::Result;
-use crate::ingest::{ensure_catalog_table, open_connection};
-use crate::embeddings::EmbeddingClient;
 use http::{Method, StatusCode};
 use moka::future::Cache;
 use reqwest::Client;
@@ -37,9 +37,9 @@ use crate::server::configuration::Settings;
 use crate::server::formatter::ColoredOnResponse;
 use crate::server::into_http::HttpError;
 use crate::server::routes::{
-    add_favoritos, auth, delete_document, delete_favoritos, delete_historial, documents, favoritos,
-    health_check, historial_detailed, historial_summary, ingest_document, preview_ingest, search,
-    serve_assets,
+    RuntimeConfig, add_favoritos, auth, delete_document, delete_favoritos, delete_historial,
+    documents, favoritos, health_check, historial_detailed, historial_summary, ingest_document,
+    ingest_document_stream, preview_ingest, runtime_config, search, serve_assets,
 };
 use crate::types::SearchStrategy;
 
@@ -48,6 +48,7 @@ pub struct ServerState {
     pub embeddings_provider: EmbeddingClient,
     pub db: Arc<Mutex<Connection>>,
     pub embeddings_cache: Cache<String, Arc<Vec<f32>>>,
+    pub config: Arc<RuntimeConfig>,
 }
 
 #[derive(Debug)]
@@ -85,9 +86,9 @@ impl ServerState {
     {
         let db = Arc::clone(&self.db);
         tokio::task::spawn_blocking(move || {
-            let mut conn = db.lock().map_err(|_| HttpError::Internal {
-                err: "Database mutex poisoned".to_owned(),
-            })?;
+            let mut conn = db
+                .lock()
+                .map_err(|_| HttpError::Internal { err: "Database mutex poisoned".to_owned() })?;
             f(&mut conn)
         })
         .await
@@ -150,7 +151,7 @@ impl Application {
     pub async fn build(configuration: &Settings) -> Result<Self> {
         let db_path = configuration.db_settings.path.clone();
         let conn = open_connection(&db_path)?;
-        ensure_catalog_table(&conn)?;
+        setup_base_tables(&conn)?;
         let db = Arc::new(Mutex::new(conn));
 
         let embeddings_provider = EmbeddingClient::from_settings(&configuration.embedding_provider);
@@ -185,6 +186,7 @@ impl Application {
                 // TTI
                 .time_to_idle(Duration::from_secs(60))
                 .build(),
+            config: Arc::new(RuntimeConfig::from_settings(configuration, port)),
         };
 
         Ok(Self { port, host, server: build_server(listener, state)? })
@@ -256,6 +258,7 @@ pub fn build_router(state: ServerState) -> Result<Router> {
 
     let ingest_routes = Router::new()
         .route("/ingest", post(ingest_document))
+        .route("/ingest/stream", post(ingest_document_stream))
         .route("/ingest/preview", post(preview_ingest))
         .layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES));
 
@@ -267,6 +270,7 @@ pub fn build_router(state: ServerState) -> Result<Router> {
         .nest("/api", historial_routes)
         .nest("/api", ingest_routes)
         .route("/api/auth", get(auth))
+        .route("/api/config", get(runtime_config))
         .route("/api/health_check", get(health_check))
         .route("/api/:doc/favorites", get(favoritos).post(add_favoritos).delete(delete_favoritos))
         .route("/api/documents", get(documents))
@@ -291,10 +295,7 @@ pub fn build_router(state: ServerState) -> Result<Router> {
                     TraceLayer::new_for_http()
                         .make_span_with(|request: &Request<Body>| {
                             info_span!(
-                                "request",
-                                // id = %request_id,
-                                // trace_id = tracing::field::Empty,
-                                // span_id = tracing::field::Empty,
+                                "web_client",
                                 method = %request.method().blue().bold(),
                                 uri = %request.uri().path(),
                             )
@@ -327,22 +328,17 @@ where
     match Application::build(&configuration).await {
         Ok(app) => {
             let url = format!("http://{}:{}", app.host(), app.port());
-            eprintln!("{configuration:#?}");
+            tracing::debug!(?configuration, "Loaded runtime configuration");
             let name = configuration.app_settings.name;
             let version = env!("CARGO_PKG_VERSION");
 
-            eprintln!(
-                "\n\n  {} {} ready in {} ms\n",
-                name.to_uppercase().bold().bright_green(),
-                format!("v{version}").green(),
-                start.elapsed().as_millis().bold().bright_white(),
-            );
-
-            eprintln!(
-                "  {}  {}:  {}\n\n",
-                "➜".bold().bright_green(),
-                "Local".bold().bright_white(),
-                url.bright_cyan().underline()
+            info!(
+                app = %name,
+                version = %version,
+                ready_ms = start.elapsed().as_millis(),
+                url = %url,
+                log_file = %configuration.app_settings.log_file.display(),
+                "Server ready"
             );
 
             on_ready(&url);

@@ -1,24 +1,43 @@
+use std::collections::BTreeSet;
+use std::convert::Infallible;
 use std::path::Path;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 
 use axum::{
     Json,
+    body::Body,
     extract::{Multipart, State},
-    http::StatusCode,
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
 };
+use futures_core::Stream;
 use serde::{Deserialize, Serialize};
-use tracing::instrument;
+use tracing::{error, info, instrument, warn};
 
 use crate::ingest::{
-    DEFAULT_PROFILE_SAMPLE_ROWS, Filetype, IngestOptions, IngestReport, IngestSource,
-    IngestStrategy, NamedBytes, ResolvedInput, SchemaProfile, inspect_inputs, sanitize_identifier,
+    ColumnProfile, DEFAULT_PROFILE_SAMPLE_ROWS, Filetype, IngestEvent, IngestOptions, IngestReport,
+    IngestSource, IngestStrategy, NamedBytes, ResolvedInput, SchemaProfile, inspect_inputs,
+    sanitize_identifier,
 };
 use crate::server::{into_http::HttpError, startup::ServerState};
+use crate::types::embedding_events::EmbeddingEventKind;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileSchemaPreview {
+    pub filename: String,
+    pub filetype: Filetype,
+    pub sampled_rows: usize,
+    pub columns: Vec<ColumnProfile>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IngestPreview {
     pub suggested_name: String,
     pub files: usize,
     pub profile: SchemaProfile,
+    pub file_profiles: Vec<FileSchemaPreview>,
+    pub schemas_differ: bool,
 }
 
 /// `POST /api/ingest/preview`
@@ -49,14 +68,48 @@ pub async fn preview_ingest(multipart: Multipart) -> Result<Json<IngestPreview>,
     let file_count = files.len();
     let inputs: Vec<ResolvedInput> = files.into_iter().map(ResolvedInput::Bytes).collect();
 
-    let profile = tokio::task::spawn_blocking(move || {
-        inspect_inputs(&inputs, DEFAULT_PROFILE_SAMPLE_ROWS)
+    let (profile, file_profiles, schemas_differ) = tokio::task::spawn_blocking(move || {
+        let merged = inspect_inputs(&inputs, DEFAULT_PROFILE_SAMPLE_ROWS)?;
+
+        let mut per_file = Vec::with_capacity(inputs.len());
+        let mut first_cols: Option<BTreeSet<String>> = None;
+        let mut differ = false;
+
+        for input in &inputs {
+            let single = inspect_inputs(std::slice::from_ref(input), DEFAULT_PROFILE_SAMPLE_ROWS)?;
+            let col_set: BTreeSet<String> =
+                single.columns.iter().map(|c| c.name.clone()).collect();
+            match &first_cols {
+                None => first_cols = Some(col_set),
+                Some(first) if first != &col_set => differ = true,
+                _ => {}
+            }
+
+            let (filename, filetype) = match input {
+                ResolvedInput::Bytes(b) => (b.name.clone(), b.filetype),
+                ResolvedInput::File { path, filetype } => (path.display().to_string(), *filetype),
+            };
+            per_file.push(FileSchemaPreview {
+                filename,
+                filetype,
+                sampled_rows: single.sampled_rows,
+                columns: single.columns,
+            });
+        }
+
+        eyre::Ok((merged, per_file, differ))
     })
     .await
     .map_err(|e| HttpError::Internal { err: format!("Preview task failed: {e}") })?
-    .map_err(|e| HttpError::invalid_input(e.to_string()))?;
+    .map_err(|e| HttpError::invalid_input(format!("{e:#}")))?;
 
-    Ok(Json(IngestPreview { suggested_name, files: file_count, profile }))
+    Ok(Json(IngestPreview {
+        suggested_name,
+        files: file_count,
+        profile,
+        file_profiles,
+        schemas_differ,
+    }))
 }
 
 /// `POST /api/ingest`
@@ -102,11 +155,190 @@ pub async fn ingest_document(
     let report = app
         .with_db(move |conn| {
             crate::ingest::ingest(conn, source, &options, client.as_ref(), None)
-                .map_err(|e| HttpError::invalid_input(e.to_string()))
+                .map_err(|e| HttpError::invalid_input(format!("{e:#}")))
         })
         .await?;
 
     Ok((StatusCode::CREATED, Json(report)))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum IngestStreamEvent {
+    FileProcessed { name: String, rows: usize, elapsed_ms: u128 },
+    FtsStarted { doc_name: String },
+    FtsCompleted { doc_name: String, rows: usize, elapsed_ms: u128 },
+    VecStarted { doc_name: String, total_rows: usize, chunks: usize, chunk_size: usize },
+    VecChunkCompleted { chunk_id: usize, elapsed_ms: u128 },
+    VecRateLimit { chunk_id: usize, attempt: usize, max_attempts: usize },
+    VecChunkError { chunk_id: usize, message: String },
+    Done { report: IngestReport },
+    Error { code: String, err: String },
+}
+
+struct NdjsonStream(tokio::sync::mpsc::UnboundedReceiver<Result<String, Infallible>>);
+
+impl Stream for NdjsonStream {
+    type Item = Result<String, Infallible>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.0.poll_recv(cx)
+    }
+}
+
+fn send_ndjson(
+    tx: &tokio::sync::mpsc::UnboundedSender<Result<String, Infallible>>,
+    event: &IngestStreamEvent,
+) {
+    if let Ok(mut line) = serde_json::to_string(event) {
+        line.push('\n');
+        let _ = tx.send(Ok(line));
+    }
+}
+
+/// `POST /api/ingest/stream`
+///
+/// Same multipart input as `POST /api/ingest`, but streams newline-delimited JSON
+/// (`application/x-ndjson`) progress events as files, FTS indexing, and embedding chunks
+/// complete, ending with a `done` (carrying `IngestReport`) or `error` event.
+#[instrument(name = "ingest.upload_stream", skip(app, multipart))]
+pub async fn ingest_document_stream(
+    State(app): State<ServerState>,
+    multipart: Multipart,
+) -> Result<Response, HttpError> {
+    let (mut files, options) = parse_ingest_multipart(multipart).await?;
+
+    if files.is_empty() {
+        return Err(HttpError::invalid_input(
+            "At least one 'file' part (.csv, .tsv, .json, .jsonl, or .ndjson) is required",
+        ));
+    }
+
+    if options.embed_cols.is_empty() {
+        return Err(HttpError::invalid_input(
+            "At least one column must be specified in 'embed_cols'",
+        ));
+    }
+
+    let source = if files.len() == 1 {
+        IngestSource::Bytes(files.remove(0))
+    } else {
+        IngestSource::Batch(files)
+    };
+
+    let client = matches!(options.strategy, IngestStrategy::Vector | IngestStrategy::All)
+        .then(|| app.embeddings_provider.clone());
+
+    let (ndjson_tx, ndjson_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (event_tx, event_rx) = std::sync::mpsc::channel::<IngestEvent>();
+
+    let forward_tx = ndjson_tx.clone();
+    let forwarder = std::thread::spawn(move || {
+        while let Ok(evt) = event_rx.recv() {
+            let mapped = match evt {
+                IngestEvent::FileProcessed { name, rows, elapsed_ms } => {
+                    info!(file = %name, rows, elapsed_ms, "Ingested file");
+                    Some(IngestStreamEvent::FileProcessed { name, rows, elapsed_ms })
+                }
+                IngestEvent::FtsStarted { doc_name } => {
+                    info!(doc = %doc_name, "Starting FTS indexing");
+                    Some(IngestStreamEvent::FtsStarted { doc_name })
+                }
+                IngestEvent::FtsCompleted { doc_name, rows, elapsed_ms } => {
+                    info!(doc = %doc_name, rows, elapsed_ms, "Completed FTS indexing");
+                    Some(IngestStreamEvent::FtsCompleted { doc_name, rows, elapsed_ms })
+                }
+                IngestEvent::VecStarted { doc_name, total_rows, chunks, chunk_size } => {
+                    Some(IngestStreamEvent::VecStarted { doc_name, total_rows, chunks, chunk_size })
+                }
+                IngestEvent::Embedding(emb) => match emb.kind {
+                    EmbeddingEventKind::Complete { total_elapsed_ms } => {
+                        Some(IngestStreamEvent::VecChunkCompleted {
+                            chunk_id: emb.proc_id,
+                            elapsed_ms: total_elapsed_ms,
+                        })
+                    }
+                    EmbeddingEventKind::RateLimit { attempt, max_attempts } => {
+                        warn!(
+                            chunk_id = emb.proc_id,
+                            attempt,
+                            max_attempts,
+                            "Embedding provider rate limit hit"
+                        );
+                        Some(IngestStreamEvent::VecRateLimit {
+                            chunk_id: emb.proc_id,
+                            attempt,
+                            max_attempts,
+                        })
+                    }
+                    EmbeddingEventKind::Error { message } => {
+                        error!(chunk_id = emb.proc_id, error = %message, "Embedding chunk error");
+                        Some(IngestStreamEvent::VecChunkError { chunk_id: emb.proc_id, message })
+                    }
+                    EmbeddingEventKind::MaxRetriesExceeded => {
+                        error!(chunk_id = emb.proc_id, "Embedding chunk exceeded max retries");
+                        Some(IngestStreamEvent::VecChunkError {
+                            chunk_id: emb.proc_id,
+                            message: "Embedding generation failed: max retries exceeded".to_owned(),
+                        })
+                    }
+                    _ => None,
+                },
+            };
+            if let Some(payload) = mapped {
+                send_ndjson(&forward_tx, &payload);
+            }
+        }
+    });
+
+    tokio::spawn(async move {
+        let result = app
+            .with_db(move |conn| {
+                crate::ingest::ingest(conn, source, &options, client.as_ref(), Some(event_tx))
+                    .map_err(|e| HttpError::invalid_input(format!("{e:#}")))
+            })
+            .await;
+
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = forwarder.join();
+        })
+        .await;
+
+        match result {
+            Ok(report) => {
+                info!(
+                    doc = %report.document.name,
+                    files = report.files_processed,
+                    rows = report.rows_inserted,
+                    elapsed_ms = report.elapsed_ms,
+                    "Ingest stream completed"
+                );
+                send_ndjson(&ndjson_tx, &IngestStreamEvent::Done { report });
+            }
+            Err(err) => {
+                error!(code = err.code(), err = %err, "Ingest stream failed");
+                send_ndjson(
+                    &ndjson_tx,
+                    &IngestStreamEvent::Error {
+                        code: err.code().to_owned(),
+                        err: err.to_string(),
+                    },
+                );
+            }
+        }
+    });
+
+    let response = (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/x-ndjson"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        Body::from_stream(NdjsonStream(ndjson_rx)),
+    )
+        .into_response();
+
+    Ok(response)
 }
 
 async fn parse_ingest_multipart(
@@ -152,6 +384,10 @@ async fn parse_ingest_multipart(
             "unique_cols" => {
                 let text = read_text_field(field).await?;
                 options.unique_cols.extend(split_csv_list(&text));
+            }
+            "include_cols" => {
+                let text = read_text_field(field).await?;
+                options.include_cols.extend(split_csv_list(&text));
             }
             "name" => {
                 let text = read_text_field(field).await?;

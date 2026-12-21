@@ -7,8 +7,8 @@ _default:
 build: bundle
     cargo build --bin gulfi
 
-udeps:
-    RUSTC_BOOTSTRAP=1 cargo udeps --all-targets --backend depinfo
+machete:
+    cargo machete
 
 hack:
     cargo hack check --feature-powerset --no-dev-deps --exclude-no-default-features 
@@ -59,5 +59,5 @@ nix-build-static:
     nix build .#static -L
     file ./result/bin/gulfi
 
-ci: check test udeps audit deny bundle
+ci: check test machete audit deny bundle
 

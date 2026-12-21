@@ -1,9 +1,10 @@
-use axum::{Extension, extract::State, response::IntoResponse};
+use axum::{Extension, Json, extract::State};
 use tracing::debug;
 
 use crate::server::{
     extractors::SearchExtractor,
-    search::{SearchParams, search_stream},
+    into_http::HttpError,
+    search::{SearchParams, SearchResult, run_search},
     startup::ServerState,
 };
 
@@ -12,9 +13,7 @@ pub async fn search(
     SearchExtractor(params): SearchExtractor<SearchParams>,
     State(app): State<ServerState>,
     Extension(client): Extension<reqwest::Client>,
-) -> impl IntoResponse {
+) -> Result<Json<SearchResult>, HttpError> {
     debug!(?params);
-    let app = app.clone();
-    let client = client.clone();
-    search_stream(app, client, params).await
+    run_search(app, client, params).await.map(Json)
 }

@@ -3,6 +3,7 @@ import { RouterView } from "@dvcol/svelte-simple-router/components";
 import type { Route, RouterOptions } from "@dvcol/svelte-simple-router/models";
 import Layout from "./lib/Layout.svelte";
 import Sidebar from "./lib/Sidebar.svelte";
+import Config from "./routes/Config.svelte";
 import Fallback from "./routes/Fallback.svelte";
 import Favorites from "./routes/Favorites.svelte";
 import History from "./routes/History.svelte";
@@ -14,6 +15,7 @@ const RouteName = {
     Ingest: "ingest",
     Favorites: "favorites",
     History: "history",
+    Config: "config",
     Fallback: "fallback",
 } as const;
 
@@ -42,6 +44,12 @@ export const routes: Readonly<Route<RouteNames>[]> = [
         name: RouteName.History,
         path: "/history",
         component: History,
+    },
+
+    {
+        name: RouteName.Config,
+        path: "/config",
+        component: Config,
     },
 
     {

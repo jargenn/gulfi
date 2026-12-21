@@ -55,7 +55,10 @@ pub fn start_server(overrides: ServerOverrides) -> Result<(), CliError> {
 
     print_startup_info(Some(&configuration.db_settings.path));
 
-    let subscriber = get_subscriber(configuration.app_settings.log_level.clone());
+    let subscriber = get_subscriber(
+        configuration.app_settings.log_level.clone(),
+        Some(&configuration.app_settings.log_file),
+    );
     init_subscriber(subscriber);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

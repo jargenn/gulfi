@@ -1,5 +1,6 @@
 import { get } from "svelte/store";
 import { selectedDocument } from "../../stores";
+import { formatThrownError, readResponseError } from "../errors/format";
 import { type Cleanup, createRuntime, type Dispatch } from "../tea/runtime";
 import {
 	type FavoriteItem,
@@ -27,7 +28,7 @@ function executeFavoritesCmd(
 					if (!response.ok) {
 						dispatch({
 							type: "LOAD_FAILED",
-							error: `Failed to fetch favorites (${response.status})`,
+							error: await readResponseError(response, "fetch_favorites"),
 						});
 						return;
 					}
@@ -40,8 +41,7 @@ function executeFavoritesCmd(
 					if (controller.signal.aborted) return;
 					dispatch({
 						type: "LOAD_FAILED",
-						error:
-							err instanceof Error ? err.message : "Failed to fetch favorites",
+						error: formatThrownError(err, "fetch_favorites"),
 					});
 				}
 			})();
@@ -59,7 +59,7 @@ function executeFavoritesCmd(
 					if (!response.ok) {
 						dispatch({
 							type: "DELETE_FAILED",
-							error: `Failed to delete favorite '${cmd.nombre}'`,
+							error: await readResponseError(response, "delete_favorite"),
 						});
 						return;
 					}
@@ -68,8 +68,7 @@ function executeFavoritesCmd(
 					if (controller.signal.aborted) return;
 					dispatch({
 						type: "DELETE_FAILED",
-						error:
-							err instanceof Error ? err.message : "Failed to delete favorite",
+						error: formatThrownError(err, "delete_favorite"),
 					});
 				}
 			})();

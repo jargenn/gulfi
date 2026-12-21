@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ingest::pipeline::IngestEvent;
 use crate::ingest::reader::{
-    Document, Field, Filetype, ResolvedInput, content_hash, flatten_json_object,
+    Document, Field, Filetype, ResolvedInput, content_hash, flatten_json_object, format_csv_error,
     sniff_csv_delimiter,
 };
 use crate::ingest::sqlite::catalog::ensure_catalog_table;
@@ -33,6 +33,10 @@ pub struct SyncStatistics {
     pub total_inserted: usize,
     pub average: f32,
     pub time_elapsed: u128,
+    #[serde(default)]
+    pub failed_chunks: usize,
+    #[serde(default)]
+    pub errors: Vec<String>,
 }
 
 pub fn open_connection<P: AsRef<Path>>(db_path: P) -> Result<Connection, rusqlite::Error> {
@@ -219,14 +223,20 @@ fn ingest_csv(
     insert_sql: &str,
     fields: &[Field],
 ) -> Result<usize> {
+    let label = input.label();
     let mut sample_buf = vec![0u8; 8192];
     let n = {
-        let mut r = input.open_reader()?;
-        r.read(&mut sample_buf)?
+        let mut r = input
+            .open_reader()
+            .wrap_err_with(|| format!("Failed to open CSV '{label}' for delimiter sniffing"))?;
+        r.read(&mut sample_buf)
+            .wrap_err_with(|| format!("Failed to read CSV sample from '{label}'"))?
     };
     let delimiter = sniff_csv_delimiter(&sample_buf[..n]);
 
-    let reader = input.open_reader()?;
+    let reader = input
+        .open_reader()
+        .wrap_err_with(|| format!("Failed to open CSV '{label}' for ingestion"))?;
     let mut csv_reader = ReaderBuilder::new()
         .delimiter(delimiter)
         .flexible(true)
@@ -236,10 +246,19 @@ fn ingest_csv(
         .from_reader(reader);
 
     let header_index: HashMap<String, usize> = csv_reader
-        .headers()?
+        .headers()
+        .map_err(|e| format_csv_error(&label, delimiter, &e))?
         .iter()
         .enumerate()
-        .map(|(idx, name)| (name.trim().to_owned(), idx))
+        .map(|(idx, name)| {
+            let trimmed = name.trim();
+            let clean = if idx == 0 {
+                trimmed.trim_start_matches('\u{feff}').to_owned()
+            } else {
+                trimmed.to_owned()
+            };
+            (clean, idx)
+        })
         .collect();
 
     let field_indices: Vec<Option<usize>> = fields
@@ -254,14 +273,18 @@ fn ingest_csv(
 
     let embed_count = fields.iter().filter(|f| f.vec_input).count();
 
-    let tx = conn.transaction()?;
+    let tx = conn
+        .transaction()
+        .wrap_err_with(|| format!("Failed to start transaction for CSV '{label}'"))?;
     let mut inserted = 0usize;
     {
-        let mut stmt = tx.prepare_cached(insert_sql)?;
+        let mut stmt = tx
+            .prepare_cached(insert_sql)
+            .wrap_err_with(|| format!("Failed to prepare insert statement for CSV '{label}'"))?;
         let mut params = Vec::with_capacity(fields.len() + 1);
 
-        for result in csv_reader.records() {
-            let record = result?;
+        for (row_idx, result) in csv_reader.records().enumerate() {
+            let record = result.map_err(|e| format_csv_error(&label, delimiter, &e))?;
             params.clear();
 
             let mut embed_parts: Vec<(&str, &str)> = Vec::with_capacity(embed_count);
@@ -274,10 +297,13 @@ fn ingest_csv(
             }
 
             params.push(assemble_vec_input(&embed_parts));
-            inserted += stmt.execute(params_from_iter(params.iter()))?;
+            inserted += stmt.execute(params_from_iter(params.iter())).wrap_err_with(|| {
+                format!("Failed to insert CSV row {} from '{label}'", row_idx + 2)
+            })?;
         }
     }
-    tx.commit()?;
+    tx.commit()
+        .wrap_err_with(|| format!("Failed to commit transaction for CSV '{label}'"))?;
 
     Ok(inserted)
 }
@@ -501,6 +527,8 @@ pub fn update_vec_data(
             total_inserted: 0,
             average: 0.0,
             time_elapsed: start.elapsed().as_millis(),
+            failed_chunks: 0,
+            errors: Vec::new(),
         });
     }
 
@@ -511,6 +539,15 @@ pub fn update_vec_data(
         .collect();
     let total_chunks = chunks_queue.len();
 
+    tracing::info!(
+        doc = %doc_name,
+        total_rows = embedding_inputs.len(),
+        chunks = total_chunks,
+        chunk_size,
+        concurrency = concurrency.max(1).min(total_chunks),
+        "Starting embedding generation"
+    );
+
     if let Some(tx) = progress {
         let _ = tx.send(IngestEvent::VecStarted {
             doc_name: doc_name.clone(),
@@ -519,9 +556,6 @@ pub fn update_vec_data(
             chunk_size,
         });
     }
-
-    let http_client =
-        Arc::new(reqwest::blocking::ClientBuilder::new().deflate(true).gzip(true).build()?);
 
     let queue = Arc::new(Mutex::new(chunks_queue));
     let worker_count = concurrency.max(1).min(total_chunks);
@@ -543,11 +577,24 @@ pub fn update_vec_data(
     for _ in 0..worker_count {
         let queue = Arc::clone(&queue);
         let client = client.clone();
-        let http_client = Arc::clone(&http_client);
         let result_tx = result_tx.clone();
         let emb_tx = emb_tx.clone();
 
         handles.push(std::thread::spawn(move || {
+            // Build and drop `reqwest::blocking::Client` strictly on a plain OS thread
+            // outside any Tokio runtime context (e.g. when called from `spawn_blocking`).
+            let http_client = match reqwest::blocking::ClientBuilder::new()
+                .deflate(true)
+                .gzip(true)
+                .build()
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = result_tx.send(Err(format!("failed to build HTTP client: {e}")));
+                    return;
+                }
+            };
+
             loop {
                 let next_job = {
                     let mut guard = queue.lock().expect("work queue mutex poisoned");
@@ -622,8 +669,17 @@ pub fn update_vec_data(
                 total_inserted += insertions;
                 acc_time_ms += elapsed;
                 succeeded_chunks += 1;
+                tracing::info!(
+                    doc = %doc_name,
+                    chunk = succeeded_chunks,
+                    total_chunks,
+                    rows_saved = total_inserted,
+                    elapsed_ms = elapsed,
+                    "Committed embedding chunk"
+                );
             }
             Err(err_msg) => {
+                tracing::error!(doc = %doc_name, error = %err_msg, "Embedding chunk failed");
                 chunk_errors.push(err_msg);
             }
         }
@@ -637,18 +693,26 @@ pub fn update_vec_data(
     }
 
     if !chunk_errors.is_empty() {
-        bail!(
-            "{} of {} embedding chunk(s) failed ({total_inserted} rows were saved; re-run to resume): {}",
-            chunk_errors.len(),
+        tracing::warn!(
+            doc = %doc_name,
+            failed_chunks = chunk_errors.len(),
             total_chunks,
-            chunk_errors.join("; ")
+            total_inserted,
+            errors = %chunk_errors.join("; "),
+            "Embedding generation completed with failed chunks; keeping created dataset"
         );
     }
 
     let average =
         if succeeded_chunks > 0 { acc_time_ms as f32 / succeeded_chunks as f32 } else { 0.0 };
 
-    Ok(SyncStatistics { total_inserted, average, time_elapsed: start.elapsed().as_millis() })
+    Ok(SyncStatistics {
+        total_inserted,
+        average,
+        time_elapsed: start.elapsed().as_millis(),
+        failed_chunks: chunk_errors.len(),
+        errors: chunk_errors,
+    })
 }
 
 pub fn validate_sql_identifier(name: &str) -> Result<()> {

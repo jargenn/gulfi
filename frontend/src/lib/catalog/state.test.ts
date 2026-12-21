@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { DocumentSummary } from "../types";
 import {
 	activeDocument,
+	formatBytes,
 	indexModeLabel,
 	initCatalog,
 	updateCatalog,
@@ -17,6 +18,7 @@ const makeDoc = (
 	row_count: 42,
 	fts_count,
 	vec_count,
+	size_bytes: 12_800,
 	embedding_model: "text-embedding-3-small",
 	updated_at: "2026-12-20 18:00:00",
 });
@@ -72,10 +74,14 @@ describe("catalog TEA update", () => {
 		expect(cmds).toEqual([{ type: "SYNC_SELECTED_DOCUMENT", name: "notes" }]);
 	});
 
-	it("formats Spanish index mode labels", () => {
+	it("formats Spanish index mode labels and byte sizes", () => {
 		expect(indexModeLabel(makeDoc("a", 10, 10))).toBe("FTS + Vectores");
 		expect(indexModeLabel(makeDoc("b", 10, 0))).toBe("Solo FTS");
 		expect(indexModeLabel(makeDoc("c", 0, 10))).toBe("Solo Vectores");
 		expect(indexModeLabel(makeDoc("d", 0, 0))).toBe("Sin índice");
+		expect(formatBytes(0)).toBe("0 B");
+		expect(formatBytes(512)).toBe("512 B");
+		expect(formatBytes(12_800)).toBe("12.5 KB");
+		expect(formatBytes(2_621_440)).toBe("2.50 MB");
 	});
 });

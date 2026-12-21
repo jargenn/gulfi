@@ -48,6 +48,34 @@ pub struct SchemaProfile {
     pub columns: Vec<ColumnProfile>,
 }
 
+/// Formats a `csv::Error` with filename, detected delimiter, line/record/byte location,
+/// and an actionable hint (e.g. non-UTF-8 / Latin-1 encoding or unescaped quotes).
+pub fn format_csv_error(label: &str, delimiter: u8, err: &csv::Error) -> eyre::Report {
+    let delim_display = match delimiter {
+        b'\t' => "\\t".to_owned(),
+        other => format!("'{}'", other as char),
+    };
+    let loc = err
+        .position()
+        .map(|p| format!(" at line {}, record {} (byte {})", p.line(), p.record(), p.byte()))
+        .unwrap_or_default();
+
+    let detail = match err.kind() {
+        csv::ErrorKind::Utf8 { err: utf8_err, .. } => format!(
+            "invalid UTF-8 in column {} (byte offset {}): the file may be encoded in Latin-1/Windows-1252 instead of UTF-8",
+            utf8_err.field() + 1,
+            utf8_err.valid_up_to()
+        ),
+        csv::ErrorKind::UnequalLengths { expected_len, len, .. } => format!(
+            "expected {expected_len} columns but found {len} (check unescaped quotes or delimiter)"
+        ),
+        csv::ErrorKind::Io(io_err) => format!("I/O error: {io_err}"),
+        _ => err.to_string(),
+    };
+
+    eyre!("CSV error in '{label}' (delimiter {delim_display}){loc}: {detail}")
+}
+
 /// Sniffs the most likely CSV delimiter (`,`, `;`, or `\t`) from the first few lines.
 pub fn sniff_csv_delimiter(sample: &[u8]) -> u8 {
     let text = String::from_utf8_lossy(sample);
@@ -427,9 +455,17 @@ pub fn inspect_inputs(inputs: &[ResolvedInput], sample_rows: usize) -> Result<Sc
 
                 let headers: Vec<String> = csv_reader
                     .headers()
-                    .wrap_err_with(|| format!("Failed to read CSV headers from '{}'", input.label()))?
+                    .map_err(|e| format_csv_error(&input.label(), delimiter, &e))?
                     .iter()
-                    .map(|h| h.trim().to_owned())
+                    .enumerate()
+                    .map(|(i, h)| {
+                        let trimmed = h.trim();
+                        if i == 0 {
+                            trimmed.trim_start_matches('\u{feff}').to_owned()
+                        } else {
+                            trimmed.to_owned()
+                        }
+                    })
                     .collect();
 
                 for h in &headers {
@@ -440,9 +476,8 @@ pub fn inspect_inputs(inputs: &[ResolvedInput], sample_rows: usize) -> Result<Sc
                 }
 
                 for record in csv_reader.records().take(remaining) {
-                    let record = record.wrap_err_with(|| {
-                        format!("Failed to read CSV record from '{}'", input.label())
-                    })?;
+                    let record = record
+                        .map_err(|e| format_csv_error(&input.label(), delimiter, &e))?;
                     let pairs: Vec<(String, String)> = headers
                         .iter()
                         .enumerate()
@@ -622,5 +657,22 @@ mod tests {
         assert_eq!(by_name["author_name"].samples, vec!["Alice", "Bob"]);
         assert_eq!(by_name["tags"].samples, vec!["rust, sqlite", "ml"]);
         assert!(by_name["summary"].suggested_embed);
+    }
+
+    #[test]
+    fn test_csv_invalid_utf8_reports_actionable_location() {
+        // Contains Latin-1 'é' (0xE9) in column 2 on line 2
+        let bad_csv = b"id,name\n1,Jos\xe9\n".to_vec();
+        let input = ResolvedInput::Bytes(NamedBytes {
+            name: "latin1.csv".into(),
+            filetype: Filetype::Csv,
+            data: bad_csv,
+        });
+        let err = inspect_inputs(&[input], 10).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("latin1.csv"), "missing filename: {msg}");
+        assert!(msg.contains("line 2"), "missing line number: {msg}");
+        assert!(msg.contains("column 2"), "missing column number: {msg}");
+        assert!(msg.contains("UTF-8"), "missing UTF-8 hint: {msg}");
     }
 }
