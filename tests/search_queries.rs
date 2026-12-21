@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::{
@@ -215,16 +215,18 @@ async fn test_http_search_sse_with_structured_filters_and_matching_metadata() {
     .expect("ingest");
 
     let state = ServerState {
-        embeddings_provider: EmbeddingClient::new(
+        embeddings_provider: Arc::new(RwLock::new(EmbeddingClient::new(
             "http://127.0.0.1:1".into(),
             "test-model".into(),
             None,
             None,
             None,
-        ),
+        ))),
         db: Arc::new(Mutex::new(conn)),
         embeddings_cache: Cache::builder().time_to_live(Duration::from_secs(60)).build(),
-        config: Arc::new(gulfi::server::routes::RuntimeConfig::default()),
+        settings: Arc::new(RwLock::new(gulfi::server::configuration::Settings::default())),
+        config: Arc::new(RwLock::new(gulfi::server::routes::RuntimeConfig::default())),
+        config_path: std::env::temp_dir().join(format!("gulfi_search_cfg_{nanos}.yml")),
     };
     let app = build_router(state).expect("router");
 
@@ -319,16 +321,18 @@ async fn test_invalid_filters_json_reports_field_path() {
     .expect("ingest");
 
     let state = ServerState {
-        embeddings_provider: EmbeddingClient::new(
+        embeddings_provider: Arc::new(RwLock::new(EmbeddingClient::new(
             "http://127.0.0.1:1".into(),
             "test-model".into(),
             None,
             None,
             None,
-        ),
+        ))),
         db: Arc::new(Mutex::new(conn)),
         embeddings_cache: Cache::builder().time_to_live(Duration::from_secs(60)).build(),
-        config: Arc::new(gulfi::server::routes::RuntimeConfig::default()),
+        settings: Arc::new(RwLock::new(gulfi::server::configuration::Settings::default())),
+        config: Arc::new(RwLock::new(gulfi::server::routes::RuntimeConfig::default())),
+        config_path: std::env::temp_dir().join(format!("gulfi_search_cfg_{nanos}.yml")),
     };
     let app = build_router(state).expect("router");
 

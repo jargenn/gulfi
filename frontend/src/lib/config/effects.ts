@@ -5,6 +5,7 @@ import {
   type ConfigMsg,
   initConfig,
   type RuntimeConfig,
+  type UpdateConfigResponse,
   updateConfig,
 } from "./state";
 
@@ -33,6 +34,64 @@ function executeConfigCmd(cmd: ConfigCmd, dispatch: Dispatch<ConfigMsg>): Cleanu
           dispatch({
             type: "LOAD_FAILED",
             error: formatThrownError(err, "fetch_config"),
+          });
+        }
+      })();
+      return () => controller.abort();
+    }
+
+    case "SAVE_CONFIG": {
+      const controller = new AbortController();
+      void (async () => {
+        try {
+          const response = await fetch(`${apiUrl}/api/config`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(cmd.payload),
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            dispatch({
+              type: "SAVE_FAILED",
+              error: await readResponseError(response, "save_config"),
+            });
+            return;
+          }
+          const result: UpdateConfigResponse = await response.json();
+          dispatch({ type: "SAVE_SUCCEEDED", response: result });
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          dispatch({
+            type: "SAVE_FAILED",
+            error: formatThrownError(err, "save_config"),
+          });
+        }
+      })();
+      return () => controller.abort();
+    }
+
+    case "RESET_CONFIG": {
+      const controller = new AbortController();
+      void (async () => {
+        try {
+          const response = await fetch(`${apiUrl}/api/config/reset`, {
+            method: "POST",
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            dispatch({
+              type: "RESET_FAILED",
+              error: await readResponseError(response, "reset_config"),
+            });
+            return;
+          }
+          const result: UpdateConfigResponse = await response.json();
+          dispatch({ type: "RESET_SUCCEEDED", response: result });
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          dispatch({
+            type: "RESET_FAILED",
+            error: formatThrownError(err, "reset_config"),
           });
         }
       })();

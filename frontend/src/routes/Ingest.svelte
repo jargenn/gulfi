@@ -169,6 +169,11 @@ function onFileInputChange(event: Event) {
 								<span class="pill" class:pill-embed={doc.vec_count > 0} class:pill-unique={doc.vec_count === 0}>
 									{indexModeLabel(doc)}
 								</span>
+								{#if doc.vec_count > 0}
+									<span class="pill pill-model" title="Modelo de embeddings usado">
+										{doc.embedding_model}
+									</span>
+								{/if}
 							</div>
 							<div class="dataset-actions">
 								<a
@@ -753,6 +758,12 @@ function onFileInputChange(event: Event) {
 .pill-embed {
 	background: #d8f0e2;
 	color: var(--my-dark-green);
+}
+
+.pill-model {
+	background: #eef2f6;
+	color: var(--my-dark-gray);
+	border: 1px solid #d8dee6;
 }
 
 .pill-unique {

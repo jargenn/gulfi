@@ -18,7 +18,8 @@ use rusqlite::Connection;
 use std::io;
 use std::{
     net::IpAddr,
-    sync::{Arc, Mutex},
+    path::PathBuf,
+    sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant},
 };
 use tower::buffer::BufferLayer;
@@ -39,16 +40,19 @@ use crate::server::into_http::HttpError;
 use crate::server::routes::{
     RuntimeConfig, add_favoritos, auth, delete_document, delete_favoritos, delete_historial,
     documents, favoritos, health_check, historial_detailed, historial_summary, ingest_document,
-    ingest_document_stream, preview_ingest, runtime_config, search, serve_assets,
+    ingest_document_stream, preview_ingest, reset_runtime_config, runtime_config, search,
+    serve_assets, update_runtime_config,
 };
 use crate::types::SearchStrategy;
 
 #[derive(Debug, Clone)]
 pub struct ServerState {
-    pub embeddings_provider: EmbeddingClient,
+    pub embeddings_provider: Arc<RwLock<EmbeddingClient>>,
     pub db: Arc<Mutex<Connection>>,
     pub embeddings_cache: Cache<String, Arc<Vec<f32>>>,
-    pub config: Arc<RuntimeConfig>,
+    pub settings: Arc<RwLock<Settings>>,
+    pub config: Arc<RwLock<RuntimeConfig>>,
+    pub config_path: PathBuf,
 }
 
 #[derive(Debug)]
@@ -78,6 +82,11 @@ pub enum CacheError {
 }
 
 impl ServerState {
+    /// Returns a cloned snapshot of the active [`EmbeddingClient`].
+    pub fn embedding_client(&self) -> EmbeddingClient {
+        self.embeddings_provider.read().expect("embeddings_provider RwLock poisoned").clone()
+    }
+
     /// Runs a blocking SQLite operation on the shared connection inside `tokio::task::spawn_blocking`.
     pub async fn with_db<F, T>(&self, f: F) -> Result<T, HttpError>
     where
@@ -113,8 +122,9 @@ impl ServerState {
                 let embedding_span = info_span!("embedding.request");
                 let _guard = embedding_span.enter();
 
+                let provider = self.embedding_client();
                 let embedding = Arc::new(
-                    self.embeddings_provider
+                    provider
                         // TODO: Add support for retries
                         .embed_single(query, client)
                         .await
@@ -148,7 +158,7 @@ impl Application {
     /// # Panics
     /// It panics if it's not able to get a port for the given address.
     ///
-    pub async fn build(configuration: &Settings) -> Result<Self> {
+    pub async fn build(configuration: &Settings, config_path: PathBuf) -> Result<Self> {
         let db_path = configuration.db_settings.path.clone();
         let conn = open_connection(&db_path)?;
         setup_base_tables(&conn)?;
@@ -177,8 +187,9 @@ impl Application {
         let port =
             listener.local_addr().expect("It should be able to find the locall address").port();
 
+        let runtime_cfg = RuntimeConfig::from_settings(configuration, port, &config_path);
         let state = ServerState {
-            embeddings_provider,
+            embeddings_provider: Arc::new(RwLock::new(embeddings_provider)),
             db,
             embeddings_cache: Cache::builder()
                 // TTL
@@ -186,7 +197,9 @@ impl Application {
                 // TTI
                 .time_to_idle(Duration::from_secs(60))
                 .build(),
-            config: Arc::new(RuntimeConfig::from_settings(configuration, port)),
+            settings: Arc::new(RwLock::new(configuration.clone())),
+            config: Arc::new(RwLock::new(runtime_cfg)),
+            config_path,
         };
 
         Ok(Self { port, host, server: build_server(listener, state)? })
@@ -270,7 +283,8 @@ pub fn build_router(state: ServerState) -> Result<Router> {
         .nest("/api", historial_routes)
         .nest("/api", ingest_routes)
         .route("/api/auth", get(auth))
-        .route("/api/config", get(runtime_config))
+        .route("/api/config", get(runtime_config).put(update_runtime_config))
+        .route("/api/config/reset", post(reset_runtime_config))
         .route("/api/health_check", get(health_check))
         .route("/api/:doc/favorites", get(favoritos).post(add_favoritos).delete(delete_favoritos))
         .route("/api/documents", get(documents))
@@ -281,7 +295,7 @@ pub fn build_router(state: ServerState) -> Result<Router> {
     if cfg!(debug_assertions) {
         let cors = CorsLayer::new()
             .allow_origin(Any)
-            .allow_methods([Method::GET, Method::POST, Method::DELETE])
+            .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
             .allow_headers(Any);
 
         server = server.layer(cors);
@@ -318,6 +332,7 @@ pub fn build_server(listener: TcpListener, state: ServerState) -> Result<Serve<R
 
 pub async fn run_server_with_hook<F>(
     configuration: Settings,
+    config_path: PathBuf,
     start: Instant,
     open: bool,
     on_ready: F,
@@ -325,7 +340,7 @@ pub async fn run_server_with_hook<F>(
 where
     F: FnOnce(&str),
 {
-    match Application::build(&configuration).await {
+    match Application::build(&configuration, config_path).await {
         Ok(app) => {
             let url = format!("http://{}:{}", app.host(), app.port());
             tracing::debug!(?configuration, "Loaded runtime configuration");
@@ -360,6 +375,11 @@ where
     Ok(())
 }
 
-pub async fn run_server(configuration: Settings, start: Instant, open: bool) -> Result<()> {
-    run_server_with_hook(configuration, start, open, |_| {}).await
+pub async fn run_server(
+    configuration: Settings,
+    config_path: PathBuf,
+    start: Instant,
+    open: bool,
+) -> Result<()> {
+    run_server_with_hook(configuration, config_path, start, open, |_| {}).await
 }

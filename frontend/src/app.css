@@ -1,118 +1,119 @@
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url("./assets/AtkinsonHyperlegibleMono-ExtraLight.woff2") format("woff2");
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./assets/AtkinsonHyperlegibleNext-ExtraLight.woff2") format("woff2");
   font-weight: 200;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url("./assets/AtkinsonHyperlegibleMono-ExtraLightItalic.woff2") format("woff2");
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./assets/AtkinsonHyperlegibleNext-ExtraLightItalic.woff2") format("woff2");
   font-weight: 200;
   font-style: italic;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url("./assets/AtkinsonHyperlegibleMono-Light.woff2") format("woff2");
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./assets/AtkinsonHyperlegibleNext-Light.woff2") format("woff2");
   font-weight: 300;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url("./assets/AtkinsonHyperlegibleMono-LightItalic.woff2") format("woff2");
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./assets/AtkinsonHyperlegibleNext-LightItalic.woff2") format("woff2");
   font-weight: 300;
   font-style: italic;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url("./assets/AtkinsonHyperlegibleMono-Regular.woff2") format("woff2");
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./assets/AtkinsonHyperlegibleNext-Regular.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url("./assets/AtkinsonHyperlegibleMono-RegularItalic.woff2") format("woff2");
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./assets/AtkinsonHyperlegibleNext-RegularItalic.woff2") format("woff2");
   font-weight: 400;
   font-style: italic;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url("./assets/AtkinsonHyperlegibleMono-Medium.woff2") format("woff2");
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./assets/AtkinsonHyperlegibleNext-Medium.woff2") format("woff2");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url("./assets/AtkinsonHyperlegibleMono-MediumItalic.woff2") format("woff2");
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./assets/AtkinsonHyperlegibleNext-MediumItalic.woff2") format("woff2");
   font-weight: 500;
   font-style: italic;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url("./assets/AtkinsonHyperlegibleMono-SemiBold.woff2") format("woff2");
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./assets/AtkinsonHyperlegibleNext-SemiBold.woff2") format("woff2");
   font-weight: 600;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url("./assets/AtkinsonHyperlegibleMono-SemiBoldItalic.woff2") format("woff2");
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./assets/AtkinsonHyperlegibleNext-SemiBoldItalic.woff2") format("woff2");
   font-weight: 600;
   font-style: italic;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url("./assets/AtkinsonHyperlegibleMono-Bold.woff2") format("woff2");
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./assets/AtkinsonHyperlegibleNext-Bold.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url("./assets/AtkinsonHyperlegibleMono-BoldItalic.woff2") format("woff2");
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./assets/AtkinsonHyperlegibleNext-BoldItalic.woff2") format("woff2");
   font-weight: 700;
   font-style: italic;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url("./assets/AtkinsonHyperlegibleMono-ExtraBold.woff2") format("woff2");
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./assets/AtkinsonHyperlegibleNext-ExtraBold.woff2") format("woff2");
   font-weight: 800;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url("./assets/AtkinsonHyperlegibleMono-ExtraBoldItalic.woff2") format("woff2");
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./assets/AtkinsonHyperlegibleNext-ExtraBoldItalic.woff2") format("woff2");
   font-weight: 800;
   font-style: italic;
   font-display: swap;
 }
 
 :root {
-  --font-mono:
-    "Atkinson Hyperlegible Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans:
+    "Atkinson Hyperlegible Next", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: monospace;
   --my-bg: #f6f7f9;
   --my-green: #2e7d52;
   --my-dark-green: #225e3d;
@@ -159,7 +160,7 @@
 
 body {
   margin: 0;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   background-color: var(--my-bg);
   color: var(--my-dark-gray);
   padding: 0;

@@ -32,8 +32,10 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
         }
         Command::Serve { interface, port, open } => {
             let db_path = cli.db.clone();
+            let config_path =
+                gulfi::server::configuration::resolve_config_path(cli.config.as_deref());
             let overrides = ServerOverrides::new(interface, port, db_path, cli.loglevel, open);
-            start_server(config, overrides)?;
+            start_server(config, config_path, overrides)?;
         }
         Command::Ingest {
             path,

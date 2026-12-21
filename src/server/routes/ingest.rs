@@ -150,7 +150,7 @@ pub async fn ingest_document(
     };
 
     let client = matches!(options.strategy, IngestStrategy::Vector | IngestStrategy::All)
-        .then(|| app.embeddings_provider.clone());
+        .then(|| app.embedding_client());
 
     let report = app
         .with_db(move |conn| {
@@ -229,7 +229,7 @@ pub async fn ingest_document_stream(
     };
 
     let client = matches!(options.strategy, IngestStrategy::Vector | IngestStrategy::All)
-        .then(|| app.embeddings_provider.clone());
+        .then(|| app.embedding_client());
 
     let (ndjson_tx, ndjson_rx) = tokio::sync::mpsc::unbounded_channel();
     let (event_tx, event_rx) = std::sync::mpsc::channel::<IngestEvent>();

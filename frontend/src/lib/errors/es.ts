@@ -7,6 +7,8 @@ export type FallbackKey =
   | "fetch_history"
   | "delete_history"
   | "fetch_config"
+  | "save_config"
+  | "reset_config"
   | "preview_files"
   | "ingest_dataset"
   | "search"
@@ -22,6 +24,8 @@ export const FALLBACK_ES: Record<FallbackKey, string> = {
   fetch_history: "No se pudo cargar el historial.",
   delete_history: "No se pudo eliminar el elemento del historial.",
   fetch_config: "No se pudo obtener la configuración.",
+  save_config: "No se pudo guardar la configuración.",
+  reset_config: "No se pudo restaurar la configuración por defecto.",
   preview_files: "No se pudieron analizar los archivos.",
   ingest_dataset: "No se pudo cargar el dataset.",
   search: "Ocurrió un error al realizar la búsqueda.",

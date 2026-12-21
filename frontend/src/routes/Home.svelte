@@ -99,6 +99,15 @@ function handleSubmit(event: SubmitEvent) {
                     >
                         {indexModeLabel($activeDocumentStore)}
                     </span>
+                    {#if $activeDocumentStore.vec_count > 0}
+                        <span class="dot">&middot;</span>
+                        <span
+                            class="model-badge"
+                            title="Modelo de embeddings usado en este dataset"
+                        >
+                            {$activeDocumentStore.embedding_model}
+                        </span>
+                    {/if}
                 </div>
                 {#if $activeDocumentStore.fields.length > 0}
                     <div class="field-chips" aria-label="Columnas disponibles para filtrar">
@@ -489,6 +498,16 @@ function handleSubmit(event: SubmitEvent) {
     .mode-badge.hybrid {
         background: #e2efe7;
         color: var(--my-dark-green);
+    }
+
+    .model-badge {
+        font-family: var(--font-mono);
+        font-size: 0.74rem;
+        padding: 0.14rem 0.5rem;
+        border-radius: 999px;
+        background: #eef2f6;
+        color: var(--my-dark-gray);
+        border: 1px solid #d8dee6;
     }
 
     .dot {

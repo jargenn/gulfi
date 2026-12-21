@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::{
@@ -10,7 +10,7 @@ use axum::{
 use expect_test::{Expect, expect};
 use gulfi::embeddings::EmbeddingClient;
 use gulfi::ingest::{DocumentSummary, ensure_catalog_table, open_connection};
-use gulfi::server::routes::{IngestPreview, RuntimeConfig};
+use gulfi::server::routes::{IngestPreview, RuntimeConfig, UpdateConfigResponse};
 use gulfi::server::startup::{ServerState, build_router};
 use http_body_util::BodyExt;
 use moka::future::Cache;
@@ -39,19 +39,25 @@ fn strip_timings(val: &mut serde_json::Value) {
 fn test_state() -> (ServerState, std::path::PathBuf) {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
     let db_path = std::env::temp_dir().join(format!("gulfi_server_test_{nanos}.db"));
+    let config_path = std::env::temp_dir().join(format!("gulfi_server_cfg_{nanos}.yml"));
     let conn = open_connection(&db_path).expect("conn");
     ensure_catalog_table(&conn).expect("catalog table");
+    let settings = gulfi::server::configuration::Settings::default();
+    let runtime_cfg =
+        RuntimeConfig::from_settings(&settings, settings.app_settings.port, &config_path);
     let state = ServerState {
-        embeddings_provider: EmbeddingClient::new(
+        embeddings_provider: Arc::new(RwLock::new(EmbeddingClient::new(
             "http://127.0.0.1:1".into(),
             "test-model".into(),
             None,
             None,
             None,
-        ),
+        ))),
         db: Arc::new(Mutex::new(conn)),
         embeddings_cache: Cache::builder().time_to_live(Duration::from_secs(60)).build(),
-        config: Arc::new(RuntimeConfig::default()),
+        settings: Arc::new(RwLock::new(settings)),
+        config: Arc::new(RwLock::new(runtime_cfg)),
+        config_path,
     };
     (state, db_path)
 }
@@ -828,11 +834,13 @@ async fn test_heterogeneous_batch_preview_and_include_cols_ingest() {
 #[tokio::test]
 // gulfi[verify api.config.redact-secrets]
 async fn test_get_runtime_config_redacts_secrets() {
-    let (mut state, db_path) = test_state();
+    let (state, db_path) = test_state();
     let mut settings = gulfi::server::configuration::Settings::default();
     settings.embedding_provider.auth_token = Some(secrecy::SecretString::from("sk-super-secret"));
     settings.app_settings.port = 4123;
-    state.config = Arc::new(RuntimeConfig::from_settings(&settings, 4123));
+    *state.config.write().unwrap() =
+        RuntimeConfig::from_settings(&settings, 4123, &state.config_path);
+    *state.settings.write().unwrap() = settings;
 
     let app = build_router(state).expect("router");
     let resp = app
@@ -890,8 +898,8 @@ async fn test_ingest_endpoint_with_vector_strategy_generates_embeddings() {
         let _ = axum::serve(listener, mock_router).await;
     });
 
-    let (mut state, db_path) = test_state();
-    state.embeddings_provider = EmbeddingClient::new(
+    let (state, db_path) = test_state();
+    *state.embeddings_provider.write().unwrap() = EmbeddingClient::new(
         format!("http://{addr}/v1/embeddings"),
         "mock-embed".into(),
         None,
@@ -994,8 +1002,8 @@ async fn test_ingest_stream_emits_real_progress_events() {
         let _ = axum::serve(listener, mock_router).await;
     });
 
-    let (mut state, db_path) = test_state();
-    state.embeddings_provider = EmbeddingClient::new(
+    let (state, db_path) = test_state();
+    *state.embeddings_provider.write().unwrap() = EmbeddingClient::new(
         format!("http://{addr}/v1/embeddings"),
         "mock-embed".into(),
         None,
@@ -1106,8 +1114,8 @@ async fn test_ingest_stream_partial_embedding_failure_still_creates_dataset() {
         let _ = axum::serve(listener, mock_router).await;
     });
 
-    let (mut state, db_path) = test_state();
-    state.embeddings_provider = EmbeddingClient::new(
+    let (state, db_path) = test_state();
+    *state.embeddings_provider.write().unwrap() = EmbeddingClient::new(
         format!("http://{addr}/v1/embeddings"),
         "mock-embed".into(),
         None,
@@ -1185,6 +1193,184 @@ async fn test_ingest_stream_partial_embedding_failure_still_creates_dataset() {
     );
 
     server_handle.abort();
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}
+
+#[tokio::test]
+async fn test_update_and_reset_config_persists_yaml_and_updates_live_state() {
+    let (state, db_path) = test_state();
+    let config_path = state.config_path.clone();
+    let app = build_router(state).expect("router");
+
+    // 1. PUT /api/config updates YAML file, live embedding client, and redacts auth_token
+    let update_body = serde_json::json!({
+        "application": {
+            "name": "gulfi-vps",
+            "host": "0.0.0.0",
+            "port": 4040,
+            "log_level": "debug",
+            "log_file": "./custom.log",
+            "open_browser": false
+        },
+        "database": {
+            "path": "./custom.db"
+        },
+        "embedding_provider": {
+            "endpoint_url": "https://example.com/v1/embeddings",
+            "model": "custom-embed-model",
+            "auth_token": "sk-new-secret-value",
+            "clear_auth_token": false,
+            "dimensions": 768,
+            "encoding_format": "float",
+            "chunk_size": 128,
+            "concurrency": 2,
+            "base_delay_secs": 5
+        }
+    });
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri("/api/config")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(update_body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let raw = String::from_utf8_lossy(&bytes);
+    assert!(!raw.contains("sk-new-secret-value"), "secret token leaked in PUT /api/config");
+
+    let updated: UpdateConfigResponse = serde_json::from_slice(&bytes).expect("update response");
+    assert!(updated.restart_required);
+    assert_eq!(updated.config.application.name, "gulfi-vps");
+    assert_eq!(updated.config.application.host, "0.0.0.0");
+    assert_eq!(updated.config.application.port, 4040);
+    assert_eq!(updated.config.embedding_provider.model, "custom-embed-model");
+    assert!(updated.config.embedding_provider.auth_configured);
+    assert_eq!(updated.config.embedding_provider.dimensions, 768);
+
+    // Reloading the written YAML file from disk matches updated values
+    let on_disk = gulfi::server::configuration::get_configuration_from(Some(&config_path))
+        .expect("reload written config");
+    assert_eq!(on_disk.app_settings.port, 4040);
+    assert_eq!(on_disk.embedding_provider.model, "custom-embed-model");
+    assert!(on_disk.embedding_provider.auth_token.is_some());
+
+    // 2. Saving again with empty auth_token preserves the existing token and does not need restart
+    let preserve_body = serde_json::json!({
+        "application": {
+            "name": "gulfi-vps",
+            "host": "0.0.0.0",
+            "port": 4040,
+            "log_level": "debug",
+            "log_file": "./custom.log",
+            "open_browser": false
+        },
+        "database": {
+            "path": "./custom.db"
+        },
+        "embedding_provider": {
+            "endpoint_url": "https://example.com/v1/embeddings",
+            "model": "custom-embed-model-v2",
+            "auth_token": null,
+            "clear_auth_token": false,
+            "dimensions": 768,
+            "encoding_format": "float",
+            "chunk_size": 256,
+            "concurrency": 2,
+            "base_delay_secs": 5
+        }
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri("/api/config")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(preserve_body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let preserved: UpdateConfigResponse =
+        serde_json::from_slice(&bytes).expect("preserve response");
+    assert!(!preserved.restart_required);
+    assert!(preserved.config.embedding_provider.auth_configured);
+    assert_eq!(preserved.config.embedding_provider.model, "custom-embed-model-v2");
+
+    // 3. Invalid host IP returns 400 Bad Request
+    let bad_body = serde_json::json!({
+        "application": {
+            "name": "gulfi",
+            "host": "not-an-ip",
+            "port": 3000,
+            "log_level": "info",
+            "log_file": "./gulfi.log",
+            "open_browser": false
+        },
+        "database": { "path": "./gulfi.db" },
+        "embedding_provider": {
+            "endpoint_url": "https://api.openai.com/v1/embeddings",
+            "model": "text-embedding-3-small",
+            "auth_token": null,
+            "clear_auth_token": false,
+            "dimensions": 1536,
+            "encoding_format": "float",
+            "chunk_size": 512,
+            "concurrency": 4,
+            "base_delay_secs": 2
+        }
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri("/api/config")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(bad_body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // 4. POST /api/config/reset restores Settings::default() on disk and in memory
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/config/reset")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let reset: UpdateConfigResponse = serde_json::from_slice(&bytes).expect("reset response");
+    assert!(reset.restart_required);
+    assert_eq!(reset.config.application.port, 3000);
+    assert_eq!(reset.config.application.host, "127.0.0.1");
+    assert!(!reset.config.embedding_provider.auth_configured);
+
+    let on_disk_reset = gulfi::server::configuration::get_configuration_from(Some(&config_path))
+        .expect("reload reset config");
+    assert_eq!(on_disk_reset.app_settings.port, 3000);
+    assert!(on_disk_reset.embedding_provider.auth_token.is_none());
+
+    let _ = std::fs::remove_file(&config_path);
     let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
     let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));

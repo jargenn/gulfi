@@ -1,13 +1,27 @@
-use axum::{Json, extract::State};
-use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
 
-use crate::server::{configuration::Settings, startup::ServerState};
+use axum::{Json, extract::State};
+use secrecy::SecretString;
+use serde::{Deserialize, Serialize};
+use tracing::info;
+
+use crate::embeddings::EmbeddingClient;
+use crate::server::{
+    configuration::{
+        ApplicationSettings, DatabaseSettings, EmbeddingProviderSettings, Settings,
+        default_config_path, write_config_file,
+    },
+    into_http::HttpError,
+    startup::ServerState,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RuntimeInfoView {
     pub version: String,
     pub sqlite_version: String,
     pub vector_engine: String,
+    pub config_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -16,6 +30,7 @@ pub struct ApplicationConfigView {
     pub host: String,
     pub port: u16,
     pub log_level: String,
+    pub log_file: String,
     pub open_browser: bool,
 }
 
@@ -47,18 +62,20 @@ pub struct RuntimeConfig {
 impl RuntimeConfig {
     #[must_use]
     // gulfi[impl api.config.redact-secrets]
-    pub fn from_settings(settings: &Settings, bound_port: u16) -> Self {
+    pub fn from_settings(settings: &Settings, bound_port: u16, config_path: &Path) -> Self {
         Self {
             runtime: RuntimeInfoView {
                 version: env!("CARGO_PKG_VERSION").to_owned(),
                 sqlite_version: rusqlite::version().to_owned(),
                 vector_engine: "pure-rust cosine".to_owned(),
+                config_path: config_path.display().to_string(),
             },
             application: ApplicationConfigView {
                 name: settings.app_settings.name.clone(),
                 host: settings.app_settings.host.to_string(),
                 port: bound_port,
                 log_level: settings.app_settings.log_level.clone(),
+                log_file: settings.app_settings.log_file.display().to_string(),
                 open_browser: settings.app_settings.open_browser,
             },
             database: DatabaseConfigView { path: settings.db_settings.path.display().to_string() },
@@ -87,13 +104,256 @@ impl Default for RuntimeConfig {
     fn default() -> Self {
         let defaults = Settings::default();
         let port = defaults.app_settings.port;
-        Self::from_settings(&defaults, port)
+        Self::from_settings(&defaults, port, &default_config_path())
     }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateApplicationConfig {
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub log_level: String,
+    pub log_file: Option<String>,
+    pub open_browser: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateDatabaseConfig {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateEmbeddingProviderConfig {
+    pub endpoint_url: String,
+    pub model: String,
+    pub auth_token: Option<String>,
+    #[serde(default)]
+    pub clear_auth_token: bool,
+    pub dimensions: Option<usize>,
+    pub encoding_format: Option<String>,
+    pub chunk_size: usize,
+    pub concurrency: usize,
+    pub base_delay_secs: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateConfigRequest {
+    pub application: UpdateApplicationConfig,
+    pub database: UpdateDatabaseConfig,
+    pub embedding_provider: UpdateEmbeddingProviderConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpdateConfigResponse {
+    pub config: RuntimeConfig,
+    pub restart_required: bool,
+}
+
+fn validate_and_build_settings(
+    req: &UpdateConfigRequest,
+    current: &Settings,
+) -> Result<Settings, HttpError> {
+    let name = req.application.name.trim().to_owned();
+    if name.is_empty() {
+        return Err(HttpError::invalid_input("Application name cannot be empty"));
+    }
+
+    let host: IpAddr = req.application.host.trim().parse().map_err(|_| {
+        HttpError::invalid_input(format!(
+            "Invalid host IP address: '{}'",
+            req.application.host.trim()
+        ))
+    })?;
+
+    if req.application.port == 0 {
+        return Err(HttpError::invalid_input("Port must be greater than 0"));
+    }
+
+    let log_level = req.application.log_level.trim().to_owned();
+    if log_level.is_empty() {
+        return Err(HttpError::invalid_input("Log level cannot be empty"));
+    }
+
+    let log_file = req
+        .application
+        .log_file
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| current.app_settings.log_file.clone(), PathBuf::from);
+
+    let db_path = req.database.path.trim();
+    if db_path.is_empty() {
+        return Err(HttpError::invalid_input("Database path cannot be empty"));
+    }
+
+    let endpoint_url = req.embedding_provider.endpoint_url.trim().to_owned();
+    if !(endpoint_url.starts_with("http://") || endpoint_url.starts_with("https://")) {
+        return Err(HttpError::invalid_input(
+            "Embedding endpoint_url must start with http:// or https://",
+        ));
+    }
+
+    let model = req.embedding_provider.model.trim().to_owned();
+    if model.is_empty() {
+        return Err(HttpError::invalid_input("Embedding model cannot be empty"));
+    }
+
+    if let Some(dim) = req.embedding_provider.dimensions
+        && dim == 0
+    {
+        return Err(HttpError::invalid_input("Embedding dimensions must be greater than 0"));
+    }
+
+    if req.embedding_provider.chunk_size == 0 {
+        return Err(HttpError::invalid_input("chunk_size must be greater than 0"));
+    }
+
+    if req.embedding_provider.concurrency == 0 {
+        return Err(HttpError::invalid_input("concurrency must be greater than 0"));
+    }
+
+    let auth_token = if req.embedding_provider.clear_auth_token {
+        None
+    } else if let Some(token) =
+        req.embedding_provider.auth_token.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    {
+        Some(SecretString::from(token.to_owned()))
+    } else {
+        current.embedding_provider.auth_token.clone()
+    };
+
+    let encoding_format = req
+        .embedding_provider
+        .encoding_format
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    Ok(Settings {
+        app_settings: ApplicationSettings {
+            name,
+            port: req.application.port,
+            host,
+            log_level,
+            log_file,
+            open_browser: req.application.open_browser,
+        },
+        embedding_provider: EmbeddingProviderSettings {
+            endpoint_url,
+            auth_token,
+            model,
+            dimensions: req.embedding_provider.dimensions,
+            encoding_format,
+            chunk_size: req.embedding_provider.chunk_size,
+            concurrency: req.embedding_provider.concurrency,
+            base_delay_secs: req.embedding_provider.base_delay_secs,
+        },
+        db_settings: DatabaseSettings { path: PathBuf::from(db_path) },
+    })
+}
+
+fn needs_restart(prev: &Settings, next: &Settings) -> bool {
+    prev.app_settings.host != next.app_settings.host
+        || prev.app_settings.port != next.app_settings.port
+        || prev.app_settings.log_level != next.app_settings.log_level
+        || prev.app_settings.log_file != next.app_settings.log_file
+        || prev.db_settings.path != next.db_settings.path
+}
+
+fn apply_settings_to_state(
+    app: &ServerState,
+    prev: &Settings,
+    next: Settings,
+) -> Result<UpdateConfigResponse, HttpError> {
+    write_config_file(&app.config_path, &next).map_err(|err| HttpError::Internal {
+        err: format!("Failed to write config file '{}': {err}", app.config_path.display()),
+    })?;
+
+    let restart_required = needs_restart(prev, &next);
+    let new_client = EmbeddingClient::from_settings(&next.embedding_provider);
+    let new_view = RuntimeConfig::from_settings(&next, next.app_settings.port, &app.config_path);
+
+    {
+        let mut provider_guard = app.embeddings_provider.write().map_err(|_| {
+            HttpError::Internal { err: "Embeddings provider lock poisoned".to_owned() }
+        })?;
+        *provider_guard = new_client;
+    }
+    app.embeddings_cache.invalidate_all();
+
+    {
+        let mut settings_guard = app
+            .settings
+            .write()
+            .map_err(|_| HttpError::Internal { err: "Settings lock poisoned".to_owned() })?;
+        *settings_guard = next;
+    }
+
+    {
+        let mut config_guard = app
+            .config
+            .write()
+            .map_err(|_| HttpError::Internal { err: "Config lock poisoned".to_owned() })?;
+        *config_guard = new_view.clone();
+    }
+
+    info!(
+        path = %app.config_path.display(),
+        restart_required,
+        "Updated configuration file"
+    );
+
+    Ok(UpdateConfigResponse { config: new_view, restart_required })
 }
 
 /// `GET /api/config`
 ///
 /// Returns the live configuration Gulfi is running with (secrets redacted).
-pub async fn runtime_config(State(app): State<ServerState>) -> Json<RuntimeConfig> {
-    Json((*app.config).clone())
+pub async fn runtime_config(
+    State(app): State<ServerState>,
+) -> Result<Json<RuntimeConfig>, HttpError> {
+    let cfg = app
+        .config
+        .read()
+        .map_err(|_| HttpError::Internal { err: "Config lock poisoned".to_owned() })?
+        .clone();
+    Ok(Json(cfg))
+}
+
+/// `PUT /api/config`
+///
+/// Validates, persists to the active YAML config file, and updates live runtime state.
+pub async fn update_runtime_config(
+    State(app): State<ServerState>,
+    Json(payload): Json<UpdateConfigRequest>,
+) -> Result<Json<UpdateConfigResponse>, HttpError> {
+    let prev = app
+        .settings
+        .read()
+        .map_err(|_| HttpError::Internal { err: "Settings lock poisoned".to_owned() })?
+        .clone();
+
+    let next = validate_and_build_settings(&payload, &prev)?;
+    let response = apply_settings_to_state(&app, &prev, next)?;
+    Ok(Json(response))
+}
+
+/// `POST /api/config/reset`
+///
+/// Resets configuration to [`Settings::default()`], writes it to disk, and updates live state.
+pub async fn reset_runtime_config(
+    State(app): State<ServerState>,
+) -> Result<Json<UpdateConfigResponse>, HttpError> {
+    let prev = app
+        .settings
+        .read()
+        .map_err(|_| HttpError::Internal { err: "Settings lock poisoned".to_owned() })?
+        .clone();
+
+    let defaults = Settings::default();
+    let response = apply_settings_to_state(&app, &prev, defaults)?;
+    Ok(Json(response))
 }

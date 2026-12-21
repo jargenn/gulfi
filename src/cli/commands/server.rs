@@ -49,6 +49,7 @@ impl ServerOverrides {
 
 pub fn start_server(
     mut configuration: Settings,
+    config_path: PathBuf,
     overrides: ServerOverrides,
 ) -> Result<(), CliError> {
     let start = Instant::now();
@@ -67,10 +68,11 @@ pub fn start_server(
     ProgramStatus::working("Starting server...").emit();
 
     let open = configuration.app_settings.open_browser;
-    let result = rt.block_on(run_server_with_hook(configuration, start, open, |url| {
-        let msg = format!("Serving at {url}");
-        ProgramStatus::idle(&msg).emit();
-    }));
+    let result =
+        rt.block_on(run_server_with_hook(configuration, config_path, start, open, |url| {
+            let msg = format!("Serving at {url}");
+            ProgramStatus::idle(&msg).emit();
+        }));
 
     match result {
         Ok(()) => {

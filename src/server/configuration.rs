@@ -1,4 +1,4 @@
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use std::{
     fs::{DirBuilder, OpenOptions, read_to_string},
@@ -125,43 +125,108 @@ pub fn default_config_path_with(xdg_config_home: Option<&str>, home: Option<&str
     PathBuf::from("configuration").join("config.yml")
 }
 
-/// Renders a YAML configuration file matching [`Settings::default()`].
+/// Resolves the configuration path from an optional CLI override, falling back to
+/// [`default_config_path()`].
 #[must_use]
-pub fn render_default_config_yaml(settings: &Settings) -> String {
+pub fn resolve_config_path(config_path: Option<&Path>) -> PathBuf {
+    match config_path {
+        Some(custom) => custom.to_path_buf(),
+        None => default_config_path(),
+    }
+}
+
+fn yaml_quote(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 2);
+    out.push('"');
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Renders a YAML configuration file representing `settings`.
+#[must_use]
+pub fn render_config_yaml(settings: &Settings) -> String {
+    let auth_line = match &settings.embedding_provider.auth_token {
+        Some(token) if !token.expose_secret().trim().is_empty() => {
+            format!("  auth_token: {}", yaml_quote(token.expose_secret()))
+        }
+        _ => "  # auth_token: \"your-secret-token-here\"".to_owned(),
+    };
+    let dimensions_line = match settings.embedding_provider.dimensions {
+        Some(dim) => format!("  dimensions: {dim}"),
+        None => "  # dimensions: 1536".to_owned(),
+    };
+    let encoding_line = match &settings.embedding_provider.encoding_format {
+        Some(fmt) if !fmt.trim().is_empty() => {
+            format!("  encoding_format: {}", yaml_quote(fmt))
+        }
+        _ => "  # encoding_format: \"float\"".to_owned(),
+    };
+
     format!(
-        r#"# Gulfi Configuration
+        "# Gulfi Configuration
 app_settings:
-  name: "{}"
+  name: {}
   port: {}
-  host: "{}"
-  log_level: "{}"
-  log_file: "{}"
+  host: {}
+  log_level: {}
+  log_file: {}
   open_browser: {}
 embedding_provider:
-  endpoint_url: "{}"
-  # auth_token: "your-secret-token-here"
-  model: "{}"
-  # dimensions: 1536
-  # encoding_format: "float"
+  endpoint_url: {}
+{}
+  model: {}
+{}
+{}
   chunk_size: {}
   concurrency: {}
   base_delay_secs: {}
 db_settings:
-  path: "{}"
-"#,
-        settings.app_settings.name,
+  path: {}
+",
+        yaml_quote(&settings.app_settings.name),
         settings.app_settings.port,
-        settings.app_settings.host,
-        settings.app_settings.log_level,
-        settings.app_settings.log_file.display(),
+        yaml_quote(&settings.app_settings.host.to_string()),
+        yaml_quote(&settings.app_settings.log_level),
+        yaml_quote(&settings.app_settings.log_file.display().to_string()),
         settings.app_settings.open_browser,
-        settings.embedding_provider.endpoint_url,
-        settings.embedding_provider.model,
+        yaml_quote(&settings.embedding_provider.endpoint_url),
+        auth_line,
+        yaml_quote(&settings.embedding_provider.model),
+        dimensions_line,
+        encoding_line,
         settings.embedding_provider.chunk_size,
         settings.embedding_provider.concurrency,
         settings.embedding_provider.base_delay_secs,
-        settings.db_settings.path.display(),
+        yaml_quote(&settings.db_settings.path.display().to_string()),
     )
+}
+
+/// Renders a YAML configuration file matching [`Settings::default()`].
+#[must_use]
+pub fn render_default_config_yaml(settings: &Settings) -> String {
+    render_config_yaml(settings)
+}
+
+/// Persists `settings` to `path` as YAML, creating parent directories if necessary.
+pub fn write_config_file(path: &Path, settings: &Settings) -> std::io::Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        DirBuilder::new().recursive(true).create(parent)?;
+    }
+
+    let yaml = render_config_yaml(settings);
+    let mut file = OpenOptions::new().write(true).create(true).truncate(true).open(path)?;
+    file.write_all(yaml.as_bytes())?;
+    Ok(())
 }
 
 /// Ensures a configuration file exists at `path`, creating parent directories and writing
@@ -177,14 +242,8 @@ pub fn ensure_default_config_file(path: &Path) -> std::io::Result<bool> {
         }
     }
 
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        DirBuilder::new().recursive(true).create(parent)?;
-    }
-
     let defaults = Settings::default();
-    let yaml = render_default_config_yaml(&defaults);
-    let mut file = OpenOptions::new().write(true).create(true).truncate(true).open(path)?;
-    file.write_all(yaml.as_bytes())?;
+    write_config_file(path, &defaults)?;
     Ok(true)
 }
 

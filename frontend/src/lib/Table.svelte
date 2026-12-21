@@ -393,6 +393,7 @@ function handleRowKeydown(event: KeyboardEvent, localIdx: number) {
         vertical-align: top;
         max-width: 24rem;
         overflow-wrap: anywhere;
+        font-family: var(--font-mono);
     }
 
     .cell-collapsed,
