@@ -11,7 +11,7 @@ use crate::ingest::{
     ingest as run_ingest, open_connection,
 };
 use crate::embeddings::EmbeddingClient;
-use crate::server::configuration::get_configuration;
+use crate::server::configuration::EmbeddingProviderSettings;
 use crate::types::embedding_events::{EmbeddingEvent, EmbeddingEventKind};
 
 use crate::cli::CliError;
@@ -21,6 +21,7 @@ pub fn handle<P: AsRef<Path>>(
     db_path: P,
     source_path: &Path,
     options: &IngestOptions,
+    embedding_settings: &EmbeddingProviderSettings,
 ) -> Result<IngestReport, CliError> {
     let db_path_str = db_path.as_ref().to_string_lossy();
     if db_path_str.trim() == MEMORY_DB_PATH {
@@ -37,8 +38,7 @@ pub fn handle<P: AsRef<Path>>(
     let mut conn = open_connection(db_path)?;
 
     let client = if matches!(options.strategy, IngestStrategy::Vector | IngestStrategy::All) {
-        let configuration = get_configuration()?;
-        Some(EmbeddingClient::from_settings(&configuration.embedding_provider))
+        Some(EmbeddingClient::from_settings(embedding_settings))
     } else {
         None
     };

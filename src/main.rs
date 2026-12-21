@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use clap::Parser;
-use gulfi::cli::get_configuration;
+use gulfi::cli::get_configuration_from;
 use gulfi::cli::server::{ServerOverrides, start_server};
 use gulfi::cli::{Cli, CliError, Command, ExitOnError};
 use gulfi::ingest::IngestOptions;
@@ -11,8 +11,6 @@ use tracing::info;
 fn main() -> eyre::Result<()> {
     color_eyre::install()?;
 
-    Cli::check_config()?;
-
     if let Err(e) = run_cli(Cli::parse()) {
         e.exit_with_tips();
     }
@@ -21,7 +19,7 @@ fn main() -> eyre::Result<()> {
 }
 
 fn run_cli(mut cli: Cli) -> Result<(), CliError> {
-    let config = get_configuration()?;
+    let config = get_configuration_from(cli.config.as_deref())?;
     cli.merge_with_config(&config);
 
     match cli.command {
@@ -37,7 +35,7 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
         Command::Serve { interface, port, open } => {
             let db_path = cli.db.clone();
             let overrides = ServerOverrides::new(interface, port, db_path, cli.loglevel, open);
-            start_server(overrides)?;
+            start_server(config, overrides)?;
         }
         Command::Ingest {
             path,
@@ -71,7 +69,7 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
                 concurrency: concurrency.unwrap_or(config.embedding_provider.concurrency),
             };
 
-            gulfi::cli::ingest::handle(db_path, &path, &options)?;
+            gulfi::cli::ingest::handle(db_path, &path, &options, &config.embedding_provider)?;
 
             info!(elapsed_ms = start.elapsed().as_millis(), "Ingestion finished");
         }

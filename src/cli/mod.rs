@@ -3,7 +3,7 @@ mod commands;
 pub mod osc7501;
 pub use clierror::*;
 pub use commands::*;
-pub use crate::server::configuration::get_configuration;
+pub use crate::server::configuration::{get_configuration, get_configuration_from};
 mod info;
 pub use info::*;
 
@@ -26,6 +26,10 @@ use std::{net::IpAddr, path::PathBuf};
     ))
 ]
 pub struct Cli {
+    /// Path to the configuration file (defaults to $XDG_CONFIG_HOME/gulfi/config.yml).
+    #[arg(short = 'c', long = "config", global = true)]
+    pub config: Option<PathBuf>,
+
     /// Log level filter (overrides app_settings.log_level in config).
     #[arg(long = "level")]
     pub loglevel: Option<String>,

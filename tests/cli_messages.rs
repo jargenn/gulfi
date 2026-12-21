@@ -250,3 +250,17 @@ gulfi v0.7.1 (debug, x86_64-unknown-linux-gnu, abc1234)
 "#]],
     );
 }
+
+#[test]
+fn config_flag_parsed_globally() {
+    use clap::Parser as _;
+    use std::path::PathBuf;
+
+    let before = Cli::try_parse_from(["gulfi", "--config", "/tmp/a.yml", "serve"])
+        .expect("should parse --config before subcommand");
+    assert_eq!(before.config, Some(PathBuf::from("/tmp/a.yml")));
+
+    let after = Cli::try_parse_from(["gulfi", "serve", "-c", "/tmp/b.yml"])
+        .expect("should parse -c after subcommand");
+    assert_eq!(after.config, Some(PathBuf::from("/tmp/b.yml")));
+}

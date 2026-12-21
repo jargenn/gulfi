@@ -1,5 +1,5 @@
 use crate::server::{
-    configuration::{Settings, get_configuration},
+    configuration::Settings,
     startup::run_server_with_hook,
     telemetry::{get_subscriber, init_subscriber},
 };
@@ -47,10 +47,12 @@ impl ServerOverrides {
     }
 }
 
-pub fn start_server(overrides: ServerOverrides) -> Result<(), CliError> {
+pub fn start_server(
+    mut configuration: Settings,
+    overrides: ServerOverrides,
+) -> Result<(), CliError> {
     let start = Instant::now();
 
-    let mut configuration = get_configuration()?;
     overrides.apply_to_config(&mut configuration);
 
     print_startup_info(Some(&configuration.db_settings.path));
