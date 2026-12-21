@@ -1,6 +1,5 @@
 use secrecy::SecretString;
 use serde::Deserialize;
-use serde_aux::field_attributes::deserialize_number_from_string;
 use std::{
     fs::{DirBuilder, OpenOptions, read_to_string},
     io::Write as _,
@@ -56,11 +55,28 @@ impl Default for EmbeddingProviderSettings {
     }
 }
 
+fn deserialize_u16_from_str_or_num<'de, D>(deserializer: D) -> Result<u16, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum StringOrU16 {
+        Num(u16),
+        Str(String),
+    }
+
+    match StringOrU16::deserialize(deserializer)? {
+        StringOrU16::Num(n) => Ok(n),
+        StringOrU16::Str(s) => s.trim().parse::<u16>().map_err(serde::de::Error::custom),
+    }
+}
+
 #[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct ApplicationSettings {
     pub name: String,
-    #[serde(deserialize_with = "deserialize_number_from_string")]
+    #[serde(deserialize_with = "deserialize_u16_from_str_or_num")]
     pub port: u16,
     pub host: IpAddr,
     pub log_level: String,
