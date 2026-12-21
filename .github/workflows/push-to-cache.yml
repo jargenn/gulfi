@@ -1,0 +1,88 @@
+name: upload to binary cache
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * *"
+  push:
+    branches: [main]
+    paths:
+      - flake.nix
+      - flake.lock
+      - Cargo.lock
+      - Cargo.toml
+      - build.rs
+      - "**/*.rs"
+      - "static/**"
+      - .github/workflows/push-to-cache.yml
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_REGION: auto
+      CACHE_PUBLIC_URL: https://devcache.lautaroacosta.com
+      CACHE_BUCKET: nix-cache
+      CACHE_NAME: gulfi
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://devcache.lautaroacosta.com/gulfi
+            extra-trusted-public-keys = ${{ vars.NIX_CACHE_PUBLIC_KEY }}
+
+      - name: Build (default & static musl)
+        run: |
+          nix build .#default --no-link
+          nix build .#static --no-link
+
+      - name: Sign and push to R2
+        env:
+          NIX_CACHE_PRIVATE_KEY: ${{ secrets.NIX_CACHE_PRIVATE_KEY }}
+          CACHE_URL: ${{ secrets.CACHE_URL }}
+        run: |
+          set -euo pipefail
+
+          KEY_FILE=$(mktemp)
+          trap 'rm -f "$KEY_FILE"' EXIT
+          chmod 600 "$KEY_FILE"
+          printf '%s\n' "$NIX_CACHE_PRIVATE_KEY" > "$KEY_FILE"
+
+          # Collect realized runtime + build-time paths (including Crane's cargoArtifacts & staticArtifacts)
+          DRVS=$(nix path-info --derivation .#default .#static)
+          mapfile -t EXISTING_PATHS < <(
+            nix-store --query --requisites --include-outputs $DRVS \
+              | grep -v '\.drv$' \
+              | sort -u \
+              | while IFS= read -r p; do [ -e "$p" ] && printf '%s\n' "$p"; done
+          )
+
+          # Skip upstream cache.nixos.org paths so we only sign & upload what we built
+          mapfile -t TO_UPLOAD < <(
+            nix path-info --sigs "${EXISTING_PATHS[@]}" \
+              | grep -v 'cache\.nixos\.org-1:' \
+              | awk '{print $1}'
+          )
+
+          if [ "${#TO_UPLOAD[@]}" -eq 0 ]; then
+            echo "Nothing new to sign or upload."
+            exit 0
+          fi
+
+          echo "Signing ${#TO_UPLOAD[@]} store paths..."
+          nix store sign --key-file "$KEY_FILE" "${TO_UPLOAD[@]}"
+
+          echo "Uploading ${#TO_UPLOAD[@]} store paths to R2..."
+          nix copy \
+            --to "s3://${CACHE_BUCKET}/${CACHE_NAME}?endpoint=${CACHE_URL}&region=auto&compression=zstd" \
+            "${TO_UPLOAD[@]}"
+
