@@ -35,7 +35,7 @@ pub enum HttpError {
 }
 
 impl HttpError {
-    pub fn from_report(err: Report) -> Self {
+    pub fn from_report(err: &Report) -> Self {
         error!(error = %err, root_cause = %err.root_cause(), "HTTP handler error");
 
         if let Some(bt) =
@@ -98,7 +98,7 @@ macro_rules! impl_from {
         impl From<$from> for HttpError {
             fn from(err: $from) -> Self {
                 let report = color_eyre::Report::from(err);
-                Self::from_report(report)
+                Self::from_report(&report)
             }
         }
     };
@@ -201,7 +201,7 @@ impl From<ParsingError> for HttpError {
 }
 impl From<argon2::password_hash::Error> for HttpError {
     fn from(err: argon2::password_hash::Error) -> Self {
-        Self::from_report(eyre::eyre!("argon2 error: {:?}", err))
+        Self::from_report(&eyre::eyre!("argon2 error: {err:?}"))
     }
 }
 
@@ -211,12 +211,11 @@ impl fmt::Display for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let msg = match self {
             HttpError::AuthError { msg, err } => format!("{msg}{err}"),
-            HttpError::MissingDocument { msg } => msg.to_owned(),
-            HttpError::InvalidInput { msg } => msg.to_owned(),
+            HttpError::MissingDocument { msg } | HttpError::InvalidInput { msg } => msg.to_owned(),
             HttpError::Internal { err } => err.to_owned(),
             HttpError::BadRequest { message, .. } => message.to_owned(),
             HttpError::Parsing(parsing_error) => parsing_error.to_string(),
         };
-        write!(f, "HttpError: {}", msg)
+        write!(f, "HttpError: {msg}")
     }
 }

@@ -58,7 +58,7 @@ pub fn start_server(
     print_startup_info(Some(&configuration.db_settings.path));
 
     let subscriber = get_subscriber(
-        configuration.app_settings.log_level.clone(),
+        &configuration.app_settings.log_level,
         Some(&configuration.app_settings.log_file),
     );
     init_subscriber(subscriber);

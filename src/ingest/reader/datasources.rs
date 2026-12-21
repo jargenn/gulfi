@@ -250,9 +250,7 @@ pub fn infer_document_from_inputs(
     let embed_set: HashSet<String> = if auto_embed {
         let suggested: HashSet<String> =
             profile.columns.iter().filter(|c| c.suggested_embed).map(|c| c.name.clone()).collect();
-        if !suggested.is_empty() {
-            suggested
-        } else {
+        if suggested.is_empty() {
             let fallback: HashSet<String> = profile
                 .columns
                 .iter()
@@ -264,6 +262,8 @@ pub fn infer_document_from_inputs(
             } else {
                 fallback
             }
+        } else {
+            suggested
         }
     } else {
         let mut resolved = HashSet::new();
@@ -337,7 +337,7 @@ pub fn infer_document_from_inputs(
         .map(|col| {
             let is_embed = embed_set.contains(&col.name);
             let is_unique = unique_set.contains(&col.name);
-            let raw_name = if col.raw_name != col.name { Some(col.raw_name) } else { None };
+            let raw_name = if col.raw_name == col.name { None } else { Some(col.raw_name) };
             Field { name: col.name, raw_name, vec_input: is_embed, unique: is_unique }
         })
         .collect();

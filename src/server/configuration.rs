@@ -193,18 +193,17 @@ pub fn ensure_default_config_file(path: &Path) -> std::io::Result<bool> {
 /// When `config_path` is `None` and the default XDG config file does not exist yet, Gulfi
 /// writes [`Settings::default()`] to that path and returns the default settings.
 pub fn get_configuration_from(config_path: Option<&Path>) -> Result<Settings, config::ConfigError> {
-    let path = match config_path {
-        Some(custom) => custom.to_path_buf(),
-        None => {
-            let default_path = default_config_path();
-            ensure_default_config_file(&default_path).map_err(|err| {
-                config::ConfigError::Message(format!(
-                    "Failed to create default config file at '{}': {err}",
-                    default_path.display()
-                ))
-            })?;
-            default_path
-        }
+    let path = if let Some(custom) = config_path {
+        custom.to_path_buf()
+    } else {
+        let default_path = default_config_path();
+        ensure_default_config_file(&default_path).map_err(|err| {
+            config::ConfigError::Message(format!(
+                "Failed to create default config file at '{}': {err}",
+                default_path.display()
+            ))
+        })?;
+        default_path
     };
 
     let settings =

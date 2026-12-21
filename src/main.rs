@@ -24,10 +24,8 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
 
     match cli.command {
         Command::Delete { document } => {
-            let subscriber = get_subscriber(
-                config.app_settings.log_level.clone(),
-                Some(&config.app_settings.log_file),
-            );
+            let subscriber =
+                get_subscriber(&config.app_settings.log_level, Some(&config.app_settings.log_file));
             init_subscriber(subscriber);
             let db_path = cli.db.as_ref().expect("db file missing");
             gulfi::cli::documents::delete_document(db_path, &document).or_exit();
@@ -48,10 +46,8 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
             chunk_size,
             concurrency,
         } => {
-            let subscriber = get_subscriber(
-                cli.loglevel.clone().unwrap_or_else(|| config.app_settings.log_level.clone()),
-                Some(&config.app_settings.log_file),
-            );
+            let log_level = cli.loglevel.as_deref().unwrap_or(&config.app_settings.log_level);
+            let subscriber = get_subscriber(log_level, Some(&config.app_settings.log_file));
             init_subscriber(subscriber);
             let db_path = cli.db.as_ref().expect("db file missing");
             let start = Instant::now();

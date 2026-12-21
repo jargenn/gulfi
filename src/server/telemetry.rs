@@ -7,14 +7,11 @@ use tracing_error::ErrorLayer;
 use tracing_log::LogTracer;
 use tracing_subscriber::{EnvFilter, Layer, Registry, fmt::format::FmtSpan, layer::SubscriberExt};
 
-pub fn get_subscriber(
-    env_filter: String,
-    log_file: Option<&Path>,
-) -> impl Subscriber + Send + Sync {
+pub fn get_subscriber(env_filter: &str, log_file: Option<&Path>) -> impl Subscriber + Send + Sync {
     let console_filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&env_filter));
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(env_filter));
     let file_filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&env_filter));
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(env_filter));
 
     let console_layer = tracing_subscriber::fmt::layer()
         .compact()

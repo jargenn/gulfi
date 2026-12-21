@@ -71,5 +71,5 @@ impl StartupInfo {
 }
 
 pub fn print_startup_info(db_path: Option<&Path>) {
-    eprint!("{}", StartupInfo::collect(db_path).format())
+    eprint!("{}", StartupInfo::collect(db_path).format());
 }

@@ -54,9 +54,10 @@ pub fn handle<P: AsRef<Path>>(
         IngestSource::Path(source_path.to_path_buf()),
         options,
         client.as_ref(),
-        Some(tx),
+        Some(&tx),
     );
 
+    drop(tx);
     let _ = ui_handle.join();
 
     match result {
@@ -137,7 +138,9 @@ impl From<EmbeddingEvent> for ChunkStatus {
             EmbeddingEventKind::RateLimit { attempt, max_attempts } => {
                 ChunkStatus::RateLimited { attempt, max_attempts }
             }
-            EmbeddingEventKind::ParsingResponse => ChunkStatus::Parsing,
+            EmbeddingEventKind::ParsingResponse | EmbeddingEventKind::RequestSuccessful { .. } => {
+                ChunkStatus::Parsing
+            }
             EmbeddingEventKind::ProcessingEmbeddings => ChunkStatus::Processing,
             EmbeddingEventKind::Complete { total_elapsed_ms } => {
                 ChunkStatus::Completed { elapsed_ms: total_elapsed_ms }
@@ -146,7 +149,6 @@ impl From<EmbeddingEvent> for ChunkStatus {
             EmbeddingEventKind::MaxRetriesExceeded => {
                 ChunkStatus::Failed { reason: "max retries exceeded".into() }
             }
-            EmbeddingEventKind::RequestSuccessful { .. } => ChunkStatus::Parsing,
             EmbeddingEventKind::ParsingComplete { elapsed_ms } => {
                 ChunkStatus::Completed { elapsed_ms }
             }
@@ -257,7 +259,7 @@ fn spawn_cli_progress_listener(rx: Receiver<IngestEvent>) -> JoinHandle<()> {
                         render_chunks(&states, &order, max_lines);
                     }
                 }
-                _ => {}
+                IngestEvent::FtsCompleted { .. } => {}
             }
         }
     })

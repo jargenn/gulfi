@@ -26,8 +26,8 @@ pub async fn historial_summary(
 ) -> eyre::Result<Json<Vec<HistorialView>>, HttpError> {
     let result = app
         .with_db(move |conn| {
-            let doc_exists =
-                crate::ingest::document_exists(conn, &doc).map_err(HttpError::from_report)?;
+            let doc_exists = crate::ingest::document_exists(conn, &doc)
+                .map_err(|e| HttpError::from_report(&e))?;
 
             if !doc_exists {
                 return Err(HttpError::MissingDocument {
@@ -64,7 +64,7 @@ pub async fn historial_detailed(
     let result = app
         .with_db(move |conn| {
             let doc_exists =
-                crate::ingest::document_exists(conn, &doc).map_err(HttpError::from_report)?;
+                crate::ingest::document_exists(conn, &doc).map_err(|e| HttpError::from_report(&e))?;
 
             if !doc_exists {
                 return Err(HttpError::MissingDocument {
@@ -134,13 +134,13 @@ pub async fn delete_historial(
     Query(params): Query<HashMap<String, String>>,
 ) -> Result<StatusCode, HttpError> {
     let Some(query) = params.get("query").cloned() else {
-        return Err(HttpError::from_report(eyre!("No se encuentra el parametro 'query'.")));
+        return Err(HttpError::from_report(&eyre!("No se encuentra el parametro 'query'.")));
     };
     debug!(?query);
 
     app.with_db(move |conn| {
         let doc_exists =
-            crate::ingest::document_exists(conn, &doc).map_err(HttpError::from_report)?;
+            crate::ingest::document_exists(conn, &doc).map_err(|e| HttpError::from_report(&e))?;
 
         if !doc_exists {
             return Err(HttpError::MissingDocument {

@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -273,7 +275,10 @@ fn test_catalog_crud_and_delete_drops_tables() {
     let deleted = delete_document(&conn, "docs_a").expect("delete");
     assert!(deleted);
     assert!(!document_exists(&conn, "docs_a").expect("exists after delete"));
-    assert!(list_documents(&conn).expect("list after delete").is_empty());
+    assert_eq!(
+        list_documents(&conn).expect("list after delete"),
+        [] as [gulfi::ingest::Document; 0]
+    );
     assert!(!table_exists(&conn, "docs_a"));
     assert!(!table_exists(&conn, "fts_docs_a"));
     assert!(!table_exists(&conn, "vec_docs_a"));

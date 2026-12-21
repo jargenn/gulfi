@@ -17,7 +17,7 @@ use crate::types::embedding_events::{EmbeddingEvent, EmbeddingEventKind};
 const MAX_RETRIES: u32 = 5;
 
 /// Generic client for any OpenAI-compatible `/v1/embeddings` HTTP endpoint
-/// (OpenAI, Ollama, llama.cpp, LM Studio, vLLM, OpenRouter, Mistral, etc.).
+/// (`OpenAI`, Ollama, llama.cpp, LM Studio, vLLM, `OpenRouter`, Mistral, etc.).
 #[derive(Debug, Clone)]
 pub struct EmbeddingClient {
     pub endpoint_url: String,
@@ -59,7 +59,7 @@ impl EmbeddingClient {
         client: &Client,
         proc_id: usize,
         base_delay: u64,
-        tx: Sender<EmbeddingEvent>,
+        tx: &Sender<EmbeddingEvent>,
     ) -> Result<BatchEmbeddingResult> {
         let global_start = Instant::now();
 

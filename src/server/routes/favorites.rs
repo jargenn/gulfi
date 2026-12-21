@@ -35,7 +35,7 @@ pub async fn favoritos(
     let favoritos = app
         .with_db(move |conn| {
             let doc_exists =
-                crate::ingest::document_exists(conn, &doc).map_err(HttpError::from_report)?;
+                crate::ingest::document_exists(conn, &doc).map_err(|e| HttpError::from_report(&e))?;
 
             if !doc_exists {
                 return Err(HttpError::MissingDocument {
@@ -130,7 +130,7 @@ pub async fn add_favoritos(
 
     app.with_db(move |conn| {
         let doc_exists =
-            crate::ingest::document_exists(conn, &doc).map_err(HttpError::from_report)?;
+            crate::ingest::document_exists(conn, &doc).map_err(|e| HttpError::from_report(&e))?;
 
         if !doc_exists {
             return Err(HttpError::MissingDocument {
@@ -157,13 +157,13 @@ pub async fn delete_favoritos(
     Query(params): Query<HashMap<String, String>>,
 ) -> Result<StatusCode, HttpError> {
     let Some(nombre) = params.get("nombre").cloned() else {
-        return Err(HttpError::from_report(eyre!("No se encuentra el parametro 'nombre'.")));
+        return Err(HttpError::from_report(&eyre!("No se encuentra el parametro 'nombre'.")));
     };
     debug!(?nombre);
 
     app.with_db(move |conn| {
         let doc_exists =
-            crate::ingest::document_exists(conn, &doc).map_err(HttpError::from_report)?;
+            crate::ingest::document_exists(conn, &doc).map_err(|e| HttpError::from_report(&e))?;
 
         if !doc_exists {
             return Err(HttpError::MissingDocument {

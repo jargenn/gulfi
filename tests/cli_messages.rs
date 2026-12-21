@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use clap::CommandFactory;
 use expect_test::{Expect, expect};
 use eyre::eyre;
@@ -9,7 +11,7 @@ use gulfi::cli::{
 };
 use gulfi::ingest::{Document, IngestEvent, IngestReport, SyncStatistics};
 
-fn check(actual: impl ToString, expect: Expect) {
+fn check(actual: &(impl std::fmt::Display + ?Sized), expect: &Expect) {
     let actual = actual.to_string();
     expect.assert_eq(&actual);
 }
@@ -27,11 +29,11 @@ fn ingest_summary_rows_only() {
     };
 
     check(
-        format_summary(&report),
-        expect![[r#"
+        &format_summary(&report),
+        &expect![[r"
 
   ✓ Ingested document 'candidates' (1 file(s), 42 row(s) inserted in 120 ms)
-"#]],
+"]],
     );
 }
 
@@ -54,13 +56,13 @@ fn ingest_summary_with_fts_and_vec() {
     };
 
     check(
-        format_summary(&report),
-        expect![[r#"
+        &format_summary(&report),
+        &expect![[r"
 
   ✓ Ingested document 'articles' (3 file(s), 150 row(s) inserted in 820 ms)
     • fts_articles synced (150 entries)
     • vec_articles synced (148 embeddings in 640 ms, avg 312.5 ms/chunk)
-"#]],
+"]],
     );
 }
 
@@ -81,12 +83,12 @@ fn ingest_event_messages() {
     let rendered = events.iter().filter_map(format_event).collect::<Vec<_>>().join("\n");
 
     check(
-        rendered,
-        expect![[r#"
+        &rendered,
+        &expect![[r"
   • data/users.csv (250 rows in 18 ms)
   Rebuilding fts_users...
   ✓ fts_users rebuilt (250 rows in 12 ms)
-  Generating embeddings for users: 250 rows in 2 chunk(s) of up to 128..."#]],
+  Generating embeddings for users: 250 rows in 2 chunk(s) of up to 128..."]],
     );
 }
 
@@ -94,12 +96,12 @@ fn ingest_event_messages() {
 // gulfi[verify cli.output.delete-status]
 fn delete_success_and_not_found_messages() {
     check(
-        format_delete_success("articles"),
-        expect!["  ✓ Deleted document 'articles' and its tables."],
+        &format_delete_success("articles"),
+        &expect!["  ✓ Deleted document 'articles' and its tables."],
     );
     check(
-        format_delete_not_found("missing_doc"),
-        expect!["No document named 'missing_doc' exists in the database catalog."],
+        &format_delete_not_found("missing_doc"),
+        &expect!["No document named 'missing_doc' exists in the database catalog."],
     );
 }
 
@@ -109,11 +111,11 @@ fn cli_error_tips() {
     let json_err: serde_json::Error =
         serde_json::from_str::<serde_json::Value>("{bad}").unwrap_err();
     check(
-        CliError::JsonError(json_err).format_tip(),
-        expect![[r#"
+        &CliError::JsonError(json_err).format_tip(),
+        &expect![[r"
 💡 JSON error:
    • JSON syntax error at line 1, column 2
-"#]],
+"]],
     );
 
     let sqlite_err = CliError::SqliteError(rusqlite::Error::SqliteFailure(
@@ -121,19 +123,19 @@ fn cli_error_tips() {
         None,
     ));
     check(
-        sqlite_err.format_tip(),
-        expect![[r#"
+        &sqlite_err.format_tip(),
+        &expect![[r"
 💡 SQLite database error:
    • Database is locked by another process
-"#]],
+"]],
     );
 
     let other_err = CliError::Other(eyre!("Column 'foo' not found"));
     check(
-        other_err.format_tip(),
-        expect![[r#"
+        &other_err.format_tip(),
+        &expect![[r"
 💡 Error details: Column 'foo' not found
-"#]],
+"]],
     );
 }
 
@@ -144,8 +146,8 @@ fn ingest_subcommand_help() {
     let help = sub.render_help().to_string();
 
     check(
-        help,
-        expect![[r#"
+        &help,
+        &expect![[r"
 Dynamically ingests a CSV/JSON file or directory into SQLite
 
 Usage: ingest [OPTIONS] --embed-cols <EMBED_COLS> <PATH>
@@ -163,7 +165,7 @@ Options:
       --chunk-size <CHUNK_SIZE>    Number of rows per embedding request (overrides config)
       --concurrency <CONCURRENCY>  Maximum number of concurrent embedding requests (overrides config)
   -h, --help                       Print help
-"#]],
+"]],
     );
 }
 
@@ -178,9 +180,9 @@ fn osc7501_sequences() {
     )
     .with_app("terraform");
     check(
-        blocked.format_sequence().escape_debug(),
-        expect![[
-            r#"\u{1b}]7501;state=blocked:kind=permission:app=terraform:msg=QXBwbHkgMyB0byBhZGQsIDEgdG8gY2hhbmdlLCAwIHRvIGRlc3Ryb3k/\u{1b}\\"#
+        &blocked.format_sequence().escape_debug(),
+        &expect![[
+            r"\u{1b}]7501;state=blocked:kind=permission:app=terraform:msg=QXBwbHkgMyB0byBhZGQsIDEgdG8gY2hhbmdlLCAwIHRvIGRlc3Ryb3k/\u{1b}\\"
         ]],
     );
 
@@ -188,42 +190,42 @@ fn osc7501_sequences() {
         .with_id("ingest/vec")
         .with_progress(50);
     check(
-        working.format_sequence().escape_debug(),
-        expect![[
-            r#"\u{1b}]7501;state=working:app=gulfi:id=ingest/vec:progress=50:msg=RW1iZWRkaW5nIGRvY3MgKDIvNCBjaHVua3Mp\u{1b}\\"#
+        &working.format_sequence().escape_debug(),
+        &expect![[
+            r"\u{1b}]7501;state=working:app=gulfi:id=ingest/vec:progress=50:msg=RW1iZWRkaW5nIGRvY3MgKDIvNCBjaHVua3Mp\u{1b}\\"
         ]],
     );
 
     let clamped = ProgramStatus::working("Almost done").with_progress(150);
     check(
-        clamped.format_sequence().escape_debug(),
-        expect![[
-            r#"\u{1b}]7501;state=working:app=gulfi:progress=100:msg=QWxtb3N0IGRvbmU=\u{1b}\\"#
+        &clamped.format_sequence().escape_debug(),
+        &expect![[
+            r"\u{1b}]7501;state=working:app=gulfi:progress=100:msg=QWxtb3N0IGRvbmU=\u{1b}\\"
         ]],
     );
 
     check(
-        ProgramStatus::idle("Serving at http://127.0.0.1:3000").format_sequence().escape_debug(),
-        expect![[
-            r#"\u{1b}]7501;state=idle:app=gulfi:msg=U2VydmluZyBhdCBodHRwOi8vMTI3LjAuMC4xOjMwMDA=\u{1b}\\"#
+        &ProgramStatus::idle("Serving at http://127.0.0.1:3000").format_sequence().escape_debug(),
+        &expect![[
+            r"\u{1b}]7501;state=idle:app=gulfi:msg=U2VydmluZyBhdCBodHRwOi8vMTI3LjAuMC4xOjMwMDA=\u{1b}\\"
         ]],
     );
 
     check(
-        ProgramStatus::done("Ingested 'articles' (42 rows)").format_sequence().escape_debug(),
-        expect![[
-            r#"\u{1b}]7501;state=done:app=gulfi:msg=SW5nZXN0ZWQgJ2FydGljbGVzJyAoNDIgcm93cyk=\u{1b}\\"#
+        &ProgramStatus::done("Ingested 'articles' (42 rows)").format_sequence().escape_debug(),
+        &expect![[
+            r"\u{1b}]7501;state=done:app=gulfi:msg=SW5nZXN0ZWQgJ2FydGljbGVzJyAoNDIgcm93cyk=\u{1b}\\"
         ]],
     );
 
     check(
-        ProgramStatus::error("Ingest failed").format_sequence().escape_debug(),
-        expect![[r#"\u{1b}]7501;state=error:app=gulfi:msg=SW5nZXN0IGZhaWxlZA==\u{1b}\\"#]],
+        &ProgramStatus::error("Ingest failed").format_sequence().escape_debug(),
+        &expect![[r"\u{1b}]7501;state=error:app=gulfi:msg=SW5nZXN0IGZhaWxlZA==\u{1b}\\"]],
     );
 
     check(
-        ProgramStatus::clear().format_sequence().escape_debug(),
-        expect![[r#"\u{1b}]7501;state=clear:app=gulfi\u{1b}\\"#]],
+        &ProgramStatus::clear().format_sequence().escape_debug(),
+        &expect![[r"\u{1b}]7501;state=clear:app=gulfi\u{1b}\\"]],
     );
 }
 
@@ -243,15 +245,15 @@ fn startup_info_format() {
     };
 
     check(
-        info.format(),
-        expect![[r#"
+        &info.format(),
+        &expect![[r"
 gulfi v0.7.1 (debug, x86_64-unknown-linux-gnu, abc1234)
   rustc:  rustc 1.99.1
   cc:     gcc (GCC) 16.2.0
   linker: GNU ld (GNU Binutils) 2.46
   sqlite: v3.49.1 (vector: pure-rust cosine)
   db:     ./gulfi.db
-"#]],
+"]],
     );
 }
 

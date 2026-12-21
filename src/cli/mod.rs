@@ -26,11 +26,11 @@ use std::{net::IpAddr, path::PathBuf};
     ))
 ]
 pub struct Cli {
-    /// Path to the configuration file (defaults to $XDG_CONFIG_HOME/gulfi/config.yml).
+    /// Path to the configuration file (defaults to $`XDG_CONFIG_HOME/gulfi/config.yml`).
     #[arg(short = 'c', long = "config", global = true)]
     pub config: Option<PathBuf>,
 
-    /// Log level filter (overrides app_settings.log_level in config).
+    /// Log level filter (overrides `app_settings.log_level` in config).
     #[arg(long = "level")]
     pub loglevel: Option<String>,
 

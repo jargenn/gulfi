@@ -183,7 +183,7 @@ fn flatten_into(
 pub fn sanitize_column_name(raw: &str, used: &mut HashSet<String>) -> String {
     let mut base = sanitize_identifier(raw);
     if base.is_empty() {
-        base = "col".to_owned();
+        base.push_str("col");
     }
     if base.as_bytes()[0].is_ascii_digit() {
         base.insert_str(0, "col_");
@@ -406,12 +406,12 @@ fn observe_row(
 /// Inspects up to `sample_rows` across `inputs` (CSV, JSON array, or JSONL/NDJSON) and returns
 /// per-column inferred types, statistics, samples, and embedding/unique suggestions.
 // gulfi[impl model.profile.csv-delimiter-and-jsonl]
-pub fn inspect_inputs(inputs: &[ResolvedInput], sample_rows: usize) -> Result<SchemaProfile> {
+pub fn inspect_inputs(inputs: &[ResolvedInput], max_sample_rows: usize) -> Result<SchemaProfile> {
     if inputs.is_empty() {
         bail!("No input files or payloads provided to inspect");
     }
 
-    let max_rows = sample_rows.max(1);
+    let max_rows = max_sample_rows.max(1);
     let mut column_order: Vec<String> = Vec::new();
     let mut accumulators: HashMap<String, ColumnAccumulator> = HashMap::new();
     let mut sampled_rows = 0usize;
@@ -556,8 +556,8 @@ pub fn inspect_inputs(inputs: &[ResolvedInput], sample_rows: usize) -> Result<Sc
 /// Computes a deterministic 128-bit FNV-1a hex hash of `input` (used to skip re-embedding
 /// unchanged rows without adding an external crypto dependency).
 pub fn content_hash(input: &str) -> String {
-    const FNV_OFFSET_BASIS: u128 = 0x6c62272e07bb014262b821756295c58d;
-    const FNV_PRIME: u128 = 0x0000000001000000000000000000013b;
+    const FNV_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    const FNV_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
 
     let mut hash = FNV_OFFSET_BASIS;
     for &byte in input.as_bytes() {
@@ -663,7 +663,7 @@ mod tests {
             filetype: Filetype::Csv,
             data: bad_csv,
         });
-        let err = inspect_inputs(&[input], 10).unwrap_err();
+        let err = inspect_inputs(&[input], 10).expect_err("expected invalid UTF-8 error");
         let msg = format!("{err:#}");
         assert!(msg.contains("latin1.csv"), "missing filename: {msg}");
         assert!(msg.contains("line 2"), "missing line number: {msg}");

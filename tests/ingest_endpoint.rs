@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -14,7 +16,7 @@ use http_body_util::BodyExt;
 use moka::future::Cache;
 use tower::ServiceExt;
 
-fn check(actual: impl ToString, expect: Expect) {
+fn check(actual: &(impl std::fmt::Display + ?Sized), expect: &Expect) {
     let actual = actual.to_string();
     expect.assert_eq(&actual);
 }
@@ -54,10 +56,9 @@ fn test_state() -> (ServerState, std::path::PathBuf) {
     (state, db_path)
 }
 
-fn build_multipart_body(
-    boundary: &str,
-    parts: &[(&str, Option<&str>, Option<&str>, &[u8])],
-) -> Vec<u8> {
+type MultipartPart<'a> = (&'a str, Option<&'a str>, Option<&'a str>, &'a [u8]);
+
+fn build_multipart_body(boundary: &str, parts: &[MultipartPart<'_>]) -> Vec<u8> {
     let mut body = Vec::new();
     for (name, filename, content_type, data) in parts {
         body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
@@ -121,8 +122,8 @@ async fn test_ingest_csv_list_and_delete_roundtrip() {
     let mut report: serde_json::Value = serde_json::from_slice(&bytes).expect("ingest report json");
     strip_timings(&mut report);
     check(
-        serde_json::to_string_pretty(&report).expect("pretty json"),
-        expect![[r#"
+        &serde_json::to_string_pretty(&report).expect("pretty json"),
+        &expect![[r#"
             {
               "document": {
                 "fields": [
@@ -177,8 +178,8 @@ async fn test_ingest_csv_list_and_delete_roundtrip() {
     assert_eq!(docs[0].fts_count, 2);
     assert_eq!(docs[0].vec_count, 0);
     assert!(docs[0].size_bytes > 0);
-    assert!(!docs[0].embedding_model.is_empty());
-    assert!(!docs[0].updated_at.is_empty());
+    assert_ne!(docs[0].embedding_model, "");
+    assert_ne!(docs[0].updated_at, "");
 
     // 3. DELETE /api/documents/candidates removes it
     let resp = app
@@ -209,7 +210,7 @@ async fn test_ingest_csv_list_and_delete_roundtrip() {
     assert_eq!(resp.status(), StatusCode::OK);
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     let docs: Vec<DocumentSummary> = serde_json::from_slice(&bytes).expect("docs json");
-    assert!(docs.is_empty());
+    assert_eq!(docs, [] as [gulfi::ingest::DocumentSummary; 0]);
 
     let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
@@ -271,8 +272,8 @@ async fn test_ingest_preview_profiles_semicolon_csv_and_jsonl() {
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     let preview: IngestPreview = serde_json::from_slice(&bytes).expect("preview json");
     check(
-        serde_json::to_string_pretty(&preview).expect("pretty json"),
-        expect![[r#"
+        &serde_json::to_string_pretty(&preview).expect("pretty json"),
+        &expect![[r#"
             {
               "suggested_name": "team_roster",
               "files": 1,
@@ -412,8 +413,8 @@ async fn test_ingest_preview_profiles_semicolon_csv_and_jsonl() {
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     let preview: IngestPreview = serde_json::from_slice(&bytes).expect("jsonl preview json");
     check(
-        serde_json::to_string_pretty(&preview).expect("pretty json"),
-        expect![[r#"
+        &serde_json::to_string_pretty(&preview).expect("pretty json"),
+        &expect![[r#"
             {
               "suggested_name": "notes",
               "files": 1,
@@ -573,8 +574,8 @@ async fn test_heterogeneous_batch_preview_and_include_cols_ingest() {
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     let preview: IngestPreview = serde_json::from_slice(&bytes).expect("mixed preview json");
     check(
-        serde_json::to_string_pretty(&preview).expect("pretty json"),
-        expect![[r#"
+        &serde_json::to_string_pretty(&preview).expect("pretty json"),
+        &expect![[r#"
             {
               "suggested_name": "mixed_folder",
               "files": 2,
@@ -784,8 +785,8 @@ async fn test_heterogeneous_batch_preview_and_include_cols_ingest() {
     let mut report: serde_json::Value = serde_json::from_slice(&bytes).expect("mixed report json");
     strip_timings(&mut report);
     check(
-        serde_json::to_string_pretty(&report).expect("pretty json"),
-        expect![[r#"
+        &serde_json::to_string_pretty(&report).expect("pretty json"),
+        &expect![[r#"
             {
               "document": {
                 "fields": [
@@ -925,8 +926,8 @@ async fn test_ingest_endpoint_with_vector_strategy_generates_embeddings() {
     let mut report: serde_json::Value = serde_json::from_slice(&bytes).expect("ingest report json");
     strip_timings(&mut report);
     check(
-        serde_json::to_string_pretty(&report).expect("pretty json"),
-        expect![[r#"
+        &serde_json::to_string_pretty(&report).expect("pretty json"),
+        &expect![[r#"
             {
               "document": {
                 "fields": [
@@ -1037,15 +1038,15 @@ async fn test_ingest_stream_emits_real_progress_events() {
         })
         .collect();
     check(
-        types.join("\n"),
-        expect![[r#"
+        &types.join("\n"),
+        &expect![[r"
             file_processed
             fts_started
             fts_completed
             vec_started
             vec_chunk_completed
             vec_chunk_completed
-            done"#]],
+            done"]],
     );
 
     server_handle.abort();
@@ -1150,10 +1151,10 @@ async fn test_ingest_stream_partial_embedding_failure_still_creates_dataset() {
     let mut report = done["report"].clone();
     strip_timings(&mut report);
     check(
-        serde_json::to_string_pretty(&report)
+        &serde_json::to_string_pretty(&report)
             .expect("pretty json")
             .replace(&addr.to_string(), "127.0.0.1:<PORT>"),
-        expect![[r#"
+        &expect![[r#"
             {
               "document": {
                 "fields": [

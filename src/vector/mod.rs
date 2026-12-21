@@ -367,6 +367,6 @@ mod tests {
         assert_eq!(filtered[0].rank_number, 1);
 
         // Edge case: k = 0
-        assert!(search_top_k(&conn, "docs", &v1, 0, None, &[]).expect("k=0").is_empty());
+        assert_eq!(search_top_k(&conn, "docs", &v1, 0, None, &[]).expect("k=0"), Vec::new());
     }
 }

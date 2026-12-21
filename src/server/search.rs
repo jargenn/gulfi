@@ -89,7 +89,7 @@ async fn prepare_search(
     let document = state
         .with_db(move |conn| {
             crate::ingest::get_document(conn, &doc_name)
-                .map_err(HttpError::from_report)?
+                .map_err(|e| HttpError::from_report(&e))?
                 .ok_or_else(|| {
                     HttpError::missing_document(format!("Document {doc_name} not found"))
                 })
@@ -130,7 +130,7 @@ async fn prepare_search(
         k_neighbors: params.k_neighbors,
         weight_fts: params.peso_fts,
         weight_vec: params.peso_semantic,
-        limit: params.limit.filter(|&l| l > 0).map(|l| l as i64).unwrap_or(DEFAULT_SEARCH_LIMIT),
+        limit: params.limit.filter(|&l| l > 0).map_or(DEFAULT_SEARCH_LIMIT, |l| l as i64),
     })
 }
 

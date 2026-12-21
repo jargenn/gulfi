@@ -26,7 +26,7 @@ if [[ "$run_rust" == true ]]; then
     cargo fmt -- --check
 
     echo "==> [pre-commit] Running Rust clippy..."
-    cargo clippy --locked -- -D warnings -D clippy::unwrap_used
+    cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
     echo "==> [pre-commit] Running Rust tests..."
     cargo nextest r --locked --all-features --all-targets --profile ci

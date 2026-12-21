@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -22,7 +24,7 @@ use http_body_util::BodyExt;
 use moka::future::Cache;
 use tower::ServiceExt;
 
-fn check(actual: impl ToString, expect: Expect) {
+fn check(actual: &(impl std::fmt::Display + ?Sized), expect: &Expect) {
     let actual = actual.to_string();
     expect.assert_eq(&actual);
 }
@@ -30,12 +32,12 @@ fn check(actual: impl ToString, expect: Expect) {
 #[test]
 // gulfi[verify search.fts.escape-and-phrases]
 fn test_fts_match_expr_escaping_and_phrases() {
-    check(build_fts_match_expr("rust sqlite"), expect![[r#""rust"* AND "sqlite"*"#]]);
+    check(&build_fts_match_expr("rust sqlite"), &expect![[r#""rust"* AND "sqlite"*"#]]);
     check(
-        build_fts_match_expr(r#""exact phrase" rust"#),
-        expect![[r#""exact phrase" AND "rust"*"#]],
+        &build_fts_match_expr(r#""exact phrase" rust"#),
+        &expect![[r#""exact phrase" AND "rust"*"#]],
     );
-    check(build_fts_match_expr(r#"a"b"#), expect![[r#""a"* AND "b""#]]);
+    check(&build_fts_match_expr(r#"a"b"#), &expect![[r#""a"* AND "b""#]]);
 }
 
 #[test]
@@ -358,8 +360,8 @@ async fn test_invalid_filters_json_reports_field_path() {
     let mut err_json: serde_json::Value = serde_json::from_str(&body).expect("valid error json");
     err_json.as_object_mut().expect("json object").remove("date");
     check(
-        format!("{status}\n{}", serde_json::to_string_pretty(&err_json).expect("pretty json")),
-        expect![[r#"
+        &format!("{status}\n{}", serde_json::to_string_pretty(&err_json).expect("pretty json")),
+        &expect![[r#"
             400 Bad Request
             {
               "code": "invalid_input",

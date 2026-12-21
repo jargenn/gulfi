@@ -10,8 +10,9 @@ use crate::server::{into_http::HttpError, startup::ServerState};
 pub async fn documents(
     State(app): State<ServerState>,
 ) -> Result<Json<Vec<DocumentSummary>>, HttpError> {
-    let docs =
-        app.with_db(|conn| list_document_summaries(conn).map_err(HttpError::from_report)).await?;
+    let docs = app
+        .with_db(|conn| list_document_summaries(conn).map_err(|e| HttpError::from_report(&e)))
+        .await?;
     Ok(Json(docs))
 }
 

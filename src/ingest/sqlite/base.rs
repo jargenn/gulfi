@@ -385,8 +385,7 @@ fn insert_mapped_row(
         let val = flat
             .get(field.source_key())
             .or_else(|| flat.get(&field.name))
-            .map(String::as_str)
-            .unwrap_or("");
+            .map_or("", String::as_str);
         if field.vec_input {
             embed_parts.push((field.name.as_str(), val));
         }
@@ -583,14 +582,7 @@ pub fn update_vec_data(
 
                 let (indices, v_inputs): (Vec<u64>, Vec<String>) = chunk.into_iter().unzip();
                 let res = client
-                    .embed_vector(
-                        indices,
-                        v_inputs,
-                        &http_client,
-                        job_id,
-                        base_delay_ms,
-                        emb_tx.clone(),
-                    )
+                    .embed_vector(indices, v_inputs, &http_client, job_id, base_delay_ms, &emb_tx)
                     .map_err(|e| format!("chunk {job_id}: {e}"));
 
                 if result_tx.send(res).is_err() {
@@ -632,7 +624,7 @@ pub fn update_vec_data(
                             expected_dim = Some(embedding.len());
                         }
                         let bytes = crate::vector::encode_f32_le(&embedding);
-                        let hash = hashes_by_id.get(&id).map(String::as_str).unwrap_or("");
+                        let hash = hashes_by_id.get(&id).map_or("", String::as_str);
                         let row_id = i64::try_from(id).wrap_err("row id exceeds i64::MAX")?;
                         insertions += stmt
                             .execute(rusqlite::params![row_id, hash, bytes])

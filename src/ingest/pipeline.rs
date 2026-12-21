@@ -89,7 +89,7 @@ pub fn ingest(
     source: IngestSource,
     options: &IngestOptions,
     client: Option<&EmbeddingClient>,
-    progress: Option<Sender<IngestEvent>>,
+    progress: Option<&Sender<IngestEvent>>,
 ) -> Result<IngestReport> {
     let start = Instant::now();
 
@@ -114,14 +114,14 @@ pub fn ingest(
     }
 
     setup_sqlite(conn, &doc)?;
-    let embedding_model = client.map(|c| c.model.as_str()).unwrap_or(DEFAULT_EMBEDDING_MODEL);
+    let embedding_model = client.map_or(DEFAULT_EMBEDDING_MODEL, |c| c.model.as_str());
     let embedding_dim = client.and_then(|c| c.dimensions).unwrap_or(DIMENSION);
     upsert_document(conn, &doc, &source_label, embedding_model, embedding_dim)?;
 
-    let rows_inserted = ingest_inputs(conn, &doc, &inputs, progress.as_ref())?;
+    let rows_inserted = ingest_inputs(conn, &doc, &inputs, progress)?;
 
     let fts_synced = if matches!(options.strategy, IngestStrategy::Fts | IngestStrategy::All) {
-        Some(update_fts_data(conn, &doc, progress.as_ref())?)
+        Some(update_fts_data(conn, &doc, progress)?)
     } else {
         None
     };
@@ -135,7 +135,7 @@ pub fn ingest(
             options.chunk_size,
             options.concurrency,
             client,
-            progress.as_ref(),
+            progress,
         )?)
     } else {
         None

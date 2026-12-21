@@ -2,7 +2,7 @@ use super::*;
 use expect_test::{Expect, expect};
 use proptest::prelude::*;
 
-fn check(query: &str, expect: Expect) {
+fn check(query: &str, expect: &Expect) {
     let res = Query::parse(query);
     expect.assert_debug_eq(&res);
 }
@@ -12,7 +12,7 @@ fn check(query: &str, expect: Expect) {
 fn fails_gracefully_on_control_characters() {
     check(
         "query: Test,;\0",
-        expect![[r#"
+        &expect![[r#"
         Err(
             InvalidToken(
                 ";",
@@ -26,7 +26,7 @@ fn fails_gracefully_on_control_characters() {
 fn only_query() {
     check(
         "query: Lautaro,",
-        expect![[r#"
+        &expect![[r#"
             Ok(
                 Query {
                     query: "Lautaro",
@@ -41,7 +41,7 @@ fn only_query() {
 fn only_with_filters() {
     check(
         "query: Lautaro, ciudad: Corrientes, provincia: Mendoza",
-        expect![[r#"
+        &expect![[r#"
             Ok(
                 Query {
                     query: "Lautaro",
@@ -69,7 +69,7 @@ fn only_with_filters() {
 fn only_with_restrictions() {
     check(
         "query: lautaro, edad > 30, edad < 60",
-        expect![[r#"
+        &expect![[r#"
             Ok(
                 Query {
                     query: "lautaro",
@@ -95,7 +95,7 @@ fn only_with_restrictions() {
 fn with_all_constraints() {
     check(
         "query: Lautaro, ciudad: Corrientes, provincia: Mendoza, edad > 30, edad < 60",
-        expect![[r#"
+        &expect![[r#"
             Ok(
                 Query {
                     query: "Lautaro",
@@ -131,7 +131,7 @@ fn with_all_constraints() {
 fn fails_without_query_prefix() {
     check(
         "Lautaro, age > 30",
-        expect![[r#"
+        &expect![[r#"
         Err(
             MissingQuery,
         )
@@ -143,7 +143,7 @@ fn fails_without_query_prefix() {
 fn fails_with_empty_query() {
     check(
         "query: , age > 30",
-        expect![[r#"
+        &expect![[r#"
         Err(
             MissingQuery,
         )
@@ -155,7 +155,7 @@ fn fails_with_empty_query() {
 fn fails_with_no_colon_to_split_query() {
     check(
         "query Lautaro, age > 30",
-        expect![[r#"
+        &expect![[r#"
         Err(
             MissingQuery,
         )
@@ -167,7 +167,7 @@ fn fails_with_no_colon_to_split_query() {
 fn fails_with_token_missing_value() {
     check(
         "query: Lautaro, city:",
-        expect![[r#"
+        &expect![[r#"
             Err(
                 MissingValue(
                     ':',
@@ -178,7 +178,7 @@ fn fails_with_token_missing_value() {
 
     check(
         "query: Lautaro, edad>",
-        expect![[r#"
+        &expect![[r#"
             Err(
                 MissingValue(
                     '>',
@@ -189,7 +189,7 @@ fn fails_with_token_missing_value() {
 
     check(
         "query: Lautaro, edad<",
-        expect![[r#"
+        &expect![[r#"
             Err(
                 MissingValue(
                     '<',
@@ -203,7 +203,7 @@ fn fails_with_token_missing_value() {
 fn fails_with_token_missing_key() {
     check(
         "query: Lautaro, :Berlin",
-        expect![[r#"
+        &expect![[r#"
         Err(
             MissingKey(
                 ':',
@@ -214,7 +214,7 @@ fn fails_with_token_missing_key() {
 
     check(
         "query: Lautaro, >30",
-        expect![[r#"
+        &expect![[r#"
         Err(
             MissingKey(
                 '>',
@@ -225,7 +225,7 @@ fn fails_with_token_missing_key() {
 
     check(
         "query: Lautaro, <30",
-        expect![[r#"
+        &expect![[r#"
         Err(
             MissingKey(
                 '<',
@@ -239,7 +239,7 @@ fn fails_with_token_missing_key() {
 fn fails_with_invalid_token() {
     check(
         "query: Lautaro, city; Corrientes",
-        expect![[r#"
+        &expect![[r#"
         Err(
             InvalidToken(
                 "city; Corrientes",
@@ -254,7 +254,7 @@ fn fails_with_invalid_token() {
 fn parses_new_operators_and_quoted_commas() {
     check(
         r#"query: "rust, sqlite", city = Cordoba, status != archived, age >= 25, score <= 99.5"#,
-        expect![[r#"
+        &expect![[r#"
             Ok(
                 Query {
                     query: "rust, sqlite",
@@ -331,7 +331,7 @@ proptest! {
 
   #[test]
   fn fails_gracefully_on_bad_token(bad_token in "[^,:><=]+;[^,:><=]+") {
-      let input = format!("query: Test, {}", bad_token);
+      let input = format!("query: Test, {bad_token}");
       prop_assert!(matches!(Query::parse(&input), Err(ParsingError::InvalidToken(_))));
   }
 
@@ -342,10 +342,10 @@ fn generate_valid_query() -> impl Strategy<Value = String> {
     let val = "[a-zA-Z0-9]+";
 
     let constraint = prop_oneof![
-        (Just("query:".to_string()), any::<String>()).prop_map(|(k, v)| format!("{} {}", k, v)),
-        (word, val).prop_map(|(k, v)| format!("{}: {}", k, v)),
-        (word, val).prop_map(|(k, v)| format!("{} > {}", k, v)),
-        (word, val).prop_map(|(k, v)| format!("{} < {}", k, v)),
+        (Just("query:".to_string()), any::<String>()).prop_map(|(k, v)| format!("{k} {v}")),
+        (word, val).prop_map(|(k, v)| format!("{k}: {v}")),
+        (word, val).prop_map(|(k, v)| format!("{k} > {v}")),
+        (word, val).prop_map(|(k, v)| format!("{k} < {v}")),
     ];
 
     prop::collection::vec(constraint, 1..5).prop_map(|parts| parts.join(", "))

@@ -182,7 +182,7 @@ impl Application {
             db,
             embeddings_cache: Cache::builder()
                 // TTL
-                .time_to_live(Duration::from_secs(5 * 60))
+                .time_to_live(Duration::from_mins(5))
                 // TTI
                 .time_to_idle(Duration::from_secs(60))
                 .build(),
@@ -210,7 +210,7 @@ impl Application {
             .with_graceful_shutdown(
                 async move {
                     let ctrl_c = async {
-                        signal::ctrl_c().await.expect("failed to install handler for ctrl+c")
+                        signal::ctrl_c().await.expect("failed to install handler for ctrl+c");
                     };
 
                     #[cfg(unix)]

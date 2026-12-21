@@ -121,7 +121,7 @@ pub async fn preview_ingest(multipart: Multipart) -> Result<Json<IngestPreview>,
 /// - `force`: optional boolean (`true` / `1`) to drop and recreate existing tables
 /// - `strategy`: optional indexing strategy (`none` | `fts` | `vector` | `all`, default `fts`)
 /// - `chunk_size`: optional batch size for embedding requests (default `512`)
-/// - `concurrency`: optional max concurrent OpenAI requests (default `4`)
+/// - `concurrency`: optional max concurrent `OpenAI` requests (default `4`)
 /// - `base_delay_ms`: optional exponential backoff base delay in ms (default `2000`)
 #[instrument(name = "ingest.upload", skip(app, multipart))]
 // gulfi[impl api.ingest.multipart-roundtrip]
@@ -294,7 +294,7 @@ pub async fn ingest_document_stream(
     tokio::spawn(async move {
         let result = app
             .with_db(move |conn| {
-                crate::ingest::ingest(conn, source, &options, client.as_ref(), Some(event_tx))
+                crate::ingest::ingest(conn, source, &options, client.as_ref(), Some(&event_tx))
                     .map_err(|e| HttpError::invalid_input(format!("{e:#}")))
             })
             .await;
@@ -353,8 +353,7 @@ async fn parse_ingest_multipart(
             "file" | "files" => {
                 let filename = field
                     .file_name()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("upload_{}.csv", files.len() + 1));
+                    .map_or_else(|| format!("upload_{}.csv", files.len() + 1), str::to_owned);
                 let content_type = field.content_type().map(str::to_owned);
 
                 let filetype = detect_filetype(&filename, content_type.as_deref())
