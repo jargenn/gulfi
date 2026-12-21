@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+staged_files="$(git diff --cached --name-only --diff-filter=ACMR)"
+
+if [[ -z "$staged_files" ]]; then
+    exit 0
+fi
+
+run_rust=false
+run_ui=false
+
+while IFS= read -r file; do
+    case "$file" in
+        *.rs|Cargo.toml|Cargo.lock|rustfmt.toml)
+            run_rust=true
+            ;;
+        frontend/*)
+            run_ui=true
+            ;;
+    esac
+done <<< "$staged_files"
+
+if [[ "$run_rust" == true ]]; then
+    echo "==> [pre-commit] Checking Rust formatting..."
+    cargo fmt -- --check
+
+    echo "==> [pre-commit] Running Rust clippy..."
+    cargo clippy --locked -- -D warnings -D clippy::unwrap_used
+
+    echo "==> [pre-commit] Running Rust tests..."
+    cargo nextest r --locked --all-features --all-targets --profile ci
+fi
+
+if [[ "$run_ui" == true ]]; then
+    echo "==> [pre-commit] Running UI tests (Vite+)..."
+    pnpm --dir frontend exec vp test run
+
+    echo "==> [pre-commit] Running UI checks (Vite+)..."
+    pnpm --dir frontend run check
+
+    echo "==> [pre-commit] Running UI typecheck..."
+    pnpm --dir frontend run typecheck
+fi

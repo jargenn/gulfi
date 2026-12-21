@@ -19,6 +19,17 @@ check:
 test:
     cargo nextest r --locked --all-features --all-targets --profile ci
 
+test-ui:
+    pnpm --dir frontend exec vp test run
+
+check-ui:
+    pnpm --dir frontend run check
+    pnpm --dir frontend run typecheck
+
+setup-hooks:
+    git config core.hooksPath .githooks
+    chmod +x .githooks/pre-commit
+
 bundle:
     #!/usr/bin/env bash
     set -euo pipefail

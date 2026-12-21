@@ -159,6 +159,9 @@
 
             shellHook = ''
               export CARGO_HOME="$PWD/.cargo"
+              if [ -d "$PWD/.git" ] && [ -d "$PWD/.githooks" ]; then
+                git config core.hooksPath .githooks
+              fi
             ''
             + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
               export CC_x86_64_unknown_linux_musl="${pkgs.pkgsCross.musl64.stdenv.cc}/bin/x86_64-unknown-linux-musl-cc"
