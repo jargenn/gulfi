@@ -7,12 +7,92 @@ use std::{
     path::{Path, PathBuf},
 };
 
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Deserialize, Debug, Clone, Default)]
 #[serde(default)]
 pub struct Settings {
     pub app_settings: ApplicationSettings,
     pub embedding_provider: EmbeddingProviderSettings,
     pub db_settings: DatabaseSettings,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub auth_settings: AuthSettings,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub tls_settings: TlsSettings,
+}
+
+#[derive(Deserialize, Debug, Clone, Default)]
+#[serde(default)]
+pub struct TlsSettings {
+    pub cert_path: Option<PathBuf>,
+    pub key_path: Option<PathBuf>,
+    pub redirect_http_port: Option<u16>,
+}
+
+impl TlsSettings {
+    #[must_use]
+    pub fn is_enabled(&self) -> bool {
+        self.cert_path.is_some() && self.key_path.is_some()
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        match (&self.cert_path, &self.key_path) {
+            (Some(_), None) => {
+                Err("tls_settings.cert_path is set without tls_settings.key_path".to_owned())
+            }
+            (None, Some(_)) => {
+                Err("tls_settings.key_path is set without tls_settings.cert_path".to_owned())
+            }
+            (None, None) if self.redirect_http_port.is_some() => {
+                Err("tls_settings.redirect_http_port requires both cert_path and key_path"
+                    .to_owned())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(default)]
+pub struct AuthSettings {
+    pub password: Option<SecretString>,
+    pub api_token: Option<SecretString>,
+    pub session_ttl_hours: u64,
+    pub allow_unauthenticated_remote: bool,
+}
+
+impl Default for AuthSettings {
+    fn default() -> Self {
+        Self {
+            password: None,
+            api_token: None,
+            session_ttl_hours: 168,
+            allow_unauthenticated_remote: false,
+        }
+    }
+}
+
+impl AuthSettings {
+    #[must_use]
+    pub fn has_password(&self) -> bool {
+        self.password.as_ref().is_some_and(|s| !s.expose_secret().trim().is_empty())
+    }
+
+    #[must_use]
+    pub fn has_api_token(&self) -> bool {
+        self.api_token.as_ref().is_some_and(|s| !s.expose_secret().trim().is_empty())
+    }
+
+    #[must_use]
+    pub fn is_enabled(&self) -> bool {
+        self.has_password() || self.has_api_token()
+    }
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -171,6 +251,30 @@ pub fn render_config_yaml(settings: &Settings) -> String {
         }
         _ => "  # encoding_format: \"float\"".to_owned(),
     };
+    let password_line = match &settings.auth_settings.password {
+        Some(pw) if !pw.expose_secret().trim().is_empty() => {
+            format!("  password: {}", yaml_quote(pw.expose_secret()))
+        }
+        _ => "  # password: \"your-admin-password-or-argon2-hash\"".to_owned(),
+    };
+    let api_token_line = match &settings.auth_settings.api_token {
+        Some(tok) if !tok.expose_secret().trim().is_empty() => {
+            format!("  api_token: {}", yaml_quote(tok.expose_secret()))
+        }
+        _ => "  # api_token: \"your-static-bearer-token\"".to_owned(),
+    };
+    let cert_line = match &settings.tls_settings.cert_path {
+        Some(p) => format!("  cert_path: {}", yaml_quote(&p.display().to_string())),
+        None => "  # cert_path: \"/etc/letsencrypt/live/example.com/fullchain.pem\"".to_owned(),
+    };
+    let key_line = match &settings.tls_settings.key_path {
+        Some(p) => format!("  key_path: {}", yaml_quote(&p.display().to_string())),
+        None => "  # key_path: \"/etc/letsencrypt/live/example.com/privkey.pem\"".to_owned(),
+    };
+    let redirect_line = match settings.tls_settings.redirect_http_port {
+        Some(port) => format!("  redirect_http_port: {port}"),
+        None => "  # redirect_http_port: 80".to_owned(),
+    };
 
     format!(
         "# Gulfi Configuration
@@ -192,6 +296,15 @@ embedding_provider:
   base_delay_secs: {}
 db_settings:
   path: {}
+auth_settings:
+{}
+{}
+  session_ttl_hours: {}
+  allow_unauthenticated_remote: {}
+tls_settings:
+{}
+{}
+{}
 ",
         yaml_quote(&settings.app_settings.name),
         settings.app_settings.port,
@@ -208,6 +321,13 @@ db_settings:
         settings.embedding_provider.concurrency,
         settings.embedding_provider.base_delay_secs,
         yaml_quote(&settings.db_settings.path.display().to_string()),
+        password_line,
+        api_token_line,
+        settings.auth_settings.session_ttl_hours,
+        settings.auth_settings.allow_unauthenticated_remote,
+        cert_line,
+        key_line,
+        redirect_line,
     )
 }
 

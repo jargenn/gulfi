@@ -1,82 +1,349 @@
-use argon2::{Argon2, PasswordHash, PasswordVerifier};
-use axum::{Json, extract::State};
-use rand::Rng;
-use rand::distr::Alphanumeric;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
+use axum::{
+    Json,
+    body::Body,
+    extract::State,
+    http::{HeaderMap, HeaderValue, Request, StatusCode, header},
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use eyre::{Result, eyre};
+use rand::RngCore;
 use rusqlite::params;
-use serde::Deserialize;
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tracing::{info_span, warn};
+use tracing::warn;
 
-use crate::server::{into_http::HttpError, startup::ServerState};
+use crate::server::{configuration::AuthSettings, into_http::HttpError, startup::ServerState};
 
-#[derive(Deserialize, Debug)]
-pub struct AuthParams {
-    username: String,
-    password: String,
+pub const SESSION_COOKIE_NAME: &str = "gulfi_session";
+
+#[derive(Debug, Clone)]
+pub struct AuthRuntime {
+    enabled: bool,
+    password_hash: Option<String>,
+    api_token: Option<SecretString>,
+    session_ttl_secs: i64,
 }
 
-#[tracing::instrument(skip(app, payload), name = "auth.new_token", fields(username =  %payload.username))]
-pub async fn auth(
-    State(app): State<ServerState>,
-    Json(payload): Json<AuthParams>,
-) -> Result<Json<serde_json::Value>, HttpError> {
-    let username = payload.username;
-    let password = payload.password;
+impl Default for AuthRuntime {
+    fn default() -> Self {
+        Self { enabled: false, password_hash: None, api_token: None, session_ttl_secs: 168 * 3600 }
+    }
+}
 
-    let (id, username, token) = app
-        .with_db(move |conn| {
-            let fetch_span = info_span!("auth.fetch_user", %username);
-            let _guard = fetch_span.enter();
+impl AuthRuntime {
+    pub fn from_settings(settings: &AuthSettings) -> Result<Self> {
+        let password_hash = match settings
+            .password
+            .as_ref()
+            .map(|s| s.expose_secret().trim())
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) if raw.starts_with("$argon2") => {
+                PasswordHash::new(raw)
+                    .map_err(|err| eyre!("Invalid Argon2 password hash in auth_settings: {err}"))?;
+                Some(raw.to_owned())
+            }
+            Some(raw) => {
+                let mut salt_bytes = [0u8; 16];
+                rand::rng().fill_bytes(&mut salt_bytes);
+                let salt = SaltString::encode_b64(&salt_bytes)
+                    .map_err(|err| eyre!("Failed to encode Argon2 salt: {err}"))?;
+                let hash = Argon2::default()
+                    .hash_password(raw.as_bytes(), &salt)
+                    .map_err(|err| eyre!("Failed to hash configured admin password: {err}"))?
+                    .to_string();
+                Some(hash)
+            }
+            None => None,
+        };
 
-            let mut stmt = conn.prepare_cached(
-                "SELECT id, username, password_hash FROM users WHERE username = ?",
-            )?;
+        let api_token = settings
+            .api_token
+            .as_ref()
+            .map(|s| s.expose_secret().trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .map(SecretString::from);
 
-            let (id, username, password_hash) = stmt
-                .query_row(params![username], |row| {
-                    let id: i64 = row.get(0)?;
-                    let username: String = row.get(1)?;
-                    let password_hash: String = row.get(2)?;
+        let enabled = password_hash.is_some() || api_token.is_some();
+        let ttl_hours = settings.session_ttl_hours.max(1);
+        let session_ttl_secs = i64::try_from(ttl_hours.saturating_mul(3600)).unwrap_or(i64::MAX);
 
-                    Ok((id, username, password_hash))
-                })
-                .map_err(|err| HttpError::AuthError {
-                    msg: format!("username '{username}' doesn't exists."),
-                    err: err.to_string(),
-                })?;
+        Ok(Self { enabled, password_hash, api_token, session_ttl_secs })
+    }
 
-            let parsed_hash = match PasswordHash::new(&password_hash) {
-                Ok(h) => h,
-                Err(err) => {
-                    warn!("invalid password_hash!: {password_hash}");
-                    return Err(HttpError::from(err));
-                }
-            };
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
 
+    pub fn verify_api_token(&self, candidate: &str) -> bool {
+        self.api_token.as_ref().is_some_and(|expected| {
+            constant_time_eq(expected.expose_secret().as_bytes(), candidate.as_bytes())
+        })
+    }
+
+    pub fn verify_login_secret(&self, candidate: &str) -> bool {
+        if let Some(hash_str) = &self.password_hash {
+            if let Ok(parsed) = PasswordHash::new(hash_str) {
+                return Argon2::default().verify_password(candidate.as_bytes(), &parsed).is_ok();
+            }
+            return false;
+        }
+        self.verify_api_token(candidate)
+    }
+
+    pub fn session_ttl_secs(&self) -> i64 {
+        self.session_ttl_secs
+    }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn now_unix_secs() -> i64 {
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    i64::try_from(secs).unwrap_or(i64::MAX)
+}
+
+fn generate_session_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
+    if raw.len() > 7 && raw[..7].eq_ignore_ascii_case("bearer ") {
+        let token = raw[7..].trim();
+        if !token.is_empty() {
+            return Some(token);
+        }
+    }
+    None
+}
+
+fn extract_session_cookie(headers: &HeaderMap) -> Option<String> {
+    for val in headers.get_all(header::COOKIE) {
+        let Ok(cookie_str) = val.to_str() else {
+            continue;
+        };
+        for part in cookie_str.split(';') {
+            let trimmed = part.trim();
+            if let Some((name, value)) = trimmed.split_once('=')
+                && name.trim() == SESSION_COOKIE_NAME
             {
-                let verify_span = info_span!("auth.verify_password", %username);
-                let _guard = verify_span.enter();
-
-                let argon2 = Argon2::default();
-                if let Err(err) = argon2.verify_password(password.as_bytes(), &parsed_hash) {
-                    warn!(%username, error = ?err, "Password verification failed");
-                    return Err(HttpError::from(err));
+                let token = value.trim();
+                if !token.is_empty() {
+                    return Some(token.to_owned());
                 }
             }
+        }
+    }
+    None
+}
 
-            let token: String = {
-                let generate_span = info_span!("auth.gen_token", %username);
-                let _guard = generate_span.enter();
-                rand::rng().sample_iter(&Alphanumeric).take(64).map(char::from).collect()
-            };
+fn is_https_request(app: &ServerState, headers: &HeaderMap) -> bool {
+    app.tls_enabled
+        || headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("https"))
+}
 
-            let mut stmt =
-                conn.prepare_cached("UPDATE users SET auth_token = ? WHERE username = ?")?;
-            stmt.execute(params![token, username])?;
+fn build_session_cookie(token: &str, max_age_secs: i64, secure: bool) -> String {
+    let mut cookie = format!(
+        "{SESSION_COOKIE_NAME}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age_secs}"
+    );
+    if secure {
+        cookie.push_str("; Secure");
+    }
+    cookie
+}
 
-            Ok((id, username, token))
+async fn is_request_authenticated(
+    app: &ServerState,
+    headers: &HeaderMap,
+) -> Result<bool, HttpError> {
+    if !app.auth.is_enabled() {
+        return Ok(true);
+    }
+
+    if let Some(bearer) = extract_bearer_token(headers)
+        && app.auth.verify_api_token(bearer)
+    {
+        return Ok(true);
+    }
+
+    let Some(session_token) = extract_session_cookie(headers) else {
+        return Ok(false);
+    };
+
+    let now = now_unix_secs();
+    let valid = app
+        .with_db(move |conn| {
+            let expires_at: Option<i64> = conn
+                .query_row(
+                    "SELECT expires_at FROM auth_sessions WHERE token = ?1",
+                    params![session_token],
+                    |row| row.get(0),
+                )
+                .ok();
+
+            match expires_at {
+                Some(exp) if exp > now => Ok(true),
+                Some(_) => {
+                    let _ = conn.execute(
+                        "DELETE FROM auth_sessions WHERE token = ?1",
+                        params![session_token],
+                    );
+                    Ok(false)
+                }
+                None => Ok(false),
+            }
         })
         .await?;
 
-    Ok(Json(json!({"id": id, "username": username, "auth_token": token})))
+    Ok(valid)
+}
+
+pub async fn require_auth(
+    State(app): State<ServerState>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
+    if !app.auth.is_enabled() {
+        return next.run(req).await;
+    }
+
+    match is_request_authenticated(&app, req.headers()).await {
+        Ok(true) => next.run(req).await,
+        Ok(false) => (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "code": "auth_error",
+                "err": "Authentication required"
+            })),
+        )
+            .into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AuthStatusResponse {
+    pub enabled: bool,
+    pub authenticated: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoginRequest {
+    pub password: String,
+}
+
+/// `GET /api/auth/status`
+pub async fn auth_status(
+    State(app): State<ServerState>,
+    headers: HeaderMap,
+) -> Result<Json<AuthStatusResponse>, HttpError> {
+    let enabled = app.auth.is_enabled();
+    let authenticated =
+        if enabled { is_request_authenticated(&app, &headers).await? } else { true };
+    Ok(Json(AuthStatusResponse { enabled, authenticated }))
+}
+
+/// `POST /api/auth/login`
+#[tracing::instrument(skip(app, headers, payload), name = "auth.login")]
+pub async fn auth_login(
+    State(app): State<ServerState>,
+    headers: HeaderMap,
+    Json(payload): Json<LoginRequest>,
+) -> Result<Response, HttpError> {
+    if !app.auth.is_enabled() {
+        return Ok((
+            StatusCode::OK,
+            Json(AuthStatusResponse { enabled: false, authenticated: true }),
+        )
+            .into_response());
+    }
+
+    let auth = app.auth.clone();
+    let candidate = payload.password;
+    let verified = tokio::task::spawn_blocking(move || auth.verify_login_secret(&candidate))
+        .await
+        .map_err(|e| HttpError::Internal { err: format!("Auth verification task failed: {e}") })?;
+
+    if !verified {
+        warn!("Failed login attempt");
+        return Ok((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "code": "auth_error",
+                "err": "Invalid credentials"
+            })),
+        )
+            .into_response());
+    }
+
+    let token = generate_session_token();
+    let now = now_unix_secs();
+    let ttl = app.auth.session_ttl_secs();
+    let expires_at = now.saturating_add(ttl);
+    let token_for_db = token.clone();
+
+    app.with_db(move |conn| {
+        let _ = conn.execute("DELETE FROM auth_sessions WHERE expires_at <= ?1", params![now]);
+        conn.execute(
+            "INSERT INTO auth_sessions (token, expires_at, created_at) VALUES (?1, ?2, ?3)",
+            params![token_for_db, expires_at, now],
+        )?;
+        Ok(())
+    })
+    .await?;
+
+    let cookie = build_session_cookie(&token, ttl, is_https_request(&app, &headers));
+    let mut response =
+        (StatusCode::OK, Json(AuthStatusResponse { enabled: true, authenticated: true }))
+            .into_response();
+    if let Ok(val) = HeaderValue::from_str(&cookie) {
+        response.headers_mut().insert(header::SET_COOKIE, val);
+    }
+
+    Ok(response)
+}
+
+/// `POST /api/auth/logout`
+#[tracing::instrument(skip(app, headers), name = "auth.logout")]
+pub async fn auth_logout(
+    State(app): State<ServerState>,
+    headers: HeaderMap,
+) -> Result<Response, HttpError> {
+    if let Some(session_token) = extract_session_cookie(&headers) {
+        let _ = app
+            .with_db(move |conn| {
+                conn.execute("DELETE FROM auth_sessions WHERE token = ?1", params![session_token])?;
+                Ok(())
+            })
+            .await;
+    }
+
+    let cookie = build_session_cookie("", 0, is_https_request(&app, &headers));
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    if let Ok(val) = HeaderValue::from_str(&cookie) {
+        response.headers_mut().insert(header::SET_COOKIE, val);
+    }
+
+    Ok(response)
 }

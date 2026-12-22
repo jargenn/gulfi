@@ -227,6 +227,8 @@ async fn test_http_search_sse_with_structured_filters_and_matching_metadata() {
         settings: Arc::new(RwLock::new(gulfi::server::configuration::Settings::default())),
         config: Arc::new(RwLock::new(gulfi::server::routes::RuntimeConfig::default())),
         config_path: std::env::temp_dir().join(format!("gulfi_search_cfg_{nanos}.yml")),
+        auth: gulfi::server::routes::AuthRuntime::default(),
+        tls_enabled: false,
     };
     let app = build_router(state).expect("router");
 
@@ -333,6 +335,8 @@ async fn test_invalid_filters_json_reports_field_path() {
         settings: Arc::new(RwLock::new(gulfi::server::configuration::Settings::default())),
         config: Arc::new(RwLock::new(gulfi::server::routes::RuntimeConfig::default())),
         config_path: std::env::temp_dir().join(format!("gulfi_search_cfg_{nanos}.yml")),
+        auth: gulfi::server::routes::AuthRuntime::default(),
+        tls_enabled: false,
     };
     let app = build_router(state).expect("router");
 

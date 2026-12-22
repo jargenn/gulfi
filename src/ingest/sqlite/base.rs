@@ -97,7 +97,13 @@ pub fn setup_base_tables(conn: &Connection) -> Result<()> {
             after delete on historial
             begin
             delete from fts_historial where rowid = old.id;
-        end;",
+        end;
+
+        create table if not exists auth_sessions (
+            token text primary key,
+            expires_at integer not null,
+            created_at integer not null
+        );",
     )?;
 
     ensure_favoritos_details_column(conn)?;

@@ -1,4 +1,6 @@
 <script lang="ts">
+import { authModel, logout } from "./auth/effects";
+
 let {
 	expanded = false,
 	currentPath = "/",
@@ -173,6 +175,38 @@ function isActive(path: string) {
 					{/if}
 				</a>
 			</li>
+
+			{#if $authModel.enabled && $authModel.authenticated}
+				<li>
+					<button
+						type="button"
+						class="nav-link nav-btn"
+						title="Cerrar sesión"
+						onclick={logout}
+					>
+						<span class="nav-icon" aria-hidden="true">
+							<svg
+								xmlns="http://www.w3.org/2000/svg"
+								width="19"
+								height="19"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+							>
+								<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+								<polyline points="16 17 21 12 16 7" />
+								<line x1="21" x2="9" y1="12" y2="12" />
+							</svg>
+						</span>
+						{#if expanded}
+							<span class="nav-label">Cerrar sesión</span>
+						{/if}
+					</button>
+				</li>
+			{/if}
 		</ul>
 	</nav>
 </aside>
@@ -237,6 +271,13 @@ function isActive(path: string) {
 .nav-link:hover {
 	color: var(--text-primary);
 	background: rgba(17, 24, 39, 0.045);
+}
+
+.nav-btn {
+	width: 100%;
+	background: transparent;
+	cursor: pointer;
+	font-family: inherit;
 }
 
 .nav-link.active {

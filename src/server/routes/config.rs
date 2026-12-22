@@ -52,11 +52,40 @@ pub struct EmbeddingProviderConfigView {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuthConfigView {
+    pub enabled: bool,
+    pub password_configured: bool,
+    pub api_token_configured: bool,
+    pub session_ttl_hours: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct TlsConfigView {
+    pub enabled: bool,
+    pub redirect_http_port: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RuntimeConfig {
     pub runtime: RuntimeInfoView,
     pub application: ApplicationConfigView,
     pub database: DatabaseConfigView,
     pub embedding_provider: EmbeddingProviderConfigView,
+    #[serde(default)]
+    pub auth: AuthConfigView,
+    #[serde(default)]
+    pub tls: TlsConfigView,
+}
+
+impl Default for AuthConfigView {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            password_configured: false,
+            api_token_configured: false,
+            session_ttl_hours: 168,
+        }
+    }
 }
 
 impl RuntimeConfig {
@@ -95,6 +124,16 @@ impl RuntimeConfig {
                 chunk_size: settings.embedding_provider.chunk_size,
                 concurrency: settings.embedding_provider.concurrency,
                 base_delay_secs: settings.embedding_provider.base_delay_secs,
+            },
+            auth: AuthConfigView {
+                enabled: settings.auth_settings.is_enabled(),
+                password_configured: settings.auth_settings.has_password(),
+                api_token_configured: settings.auth_settings.has_api_token(),
+                session_ttl_hours: settings.auth_settings.session_ttl_hours,
+            },
+            tls: TlsConfigView {
+                enabled: settings.tls_settings.is_enabled(),
+                redirect_http_port: settings.tls_settings.redirect_http_port,
             },
         }
     }
@@ -252,6 +291,8 @@ fn validate_and_build_settings(
             base_delay_secs: req.embedding_provider.base_delay_secs,
         },
         db_settings: DatabaseSettings { path: PathBuf::from(db_path) },
+        auth_settings: current.auth_settings.clone(),
+        tls_settings: current.tls_settings.clone(),
     })
 }
 
@@ -353,7 +394,11 @@ pub async fn reset_runtime_config(
         .map_err(|_| HttpError::Internal { err: "Settings lock poisoned".to_owned() })?
         .clone();
 
-    let defaults = Settings::default();
+    let defaults = Settings {
+        auth_settings: prev.auth_settings.clone(),
+        tls_settings: prev.tls_settings.clone(),
+        ..Settings::default()
+    };
     let response = apply_settings_to_state(&app, &prev, defaults)?;
     Ok(Json(response))
 }

@@ -2,6 +2,8 @@
 import { RouterContext, RouterView } from "@dvcol/svelte-simple-router/components";
 import type { Route, RouterOptions } from "@dvcol/svelte-simple-router/models";
 import Layout from "./lib/Layout.svelte";
+import LoginGate from "./lib/LoginGate.svelte";
+import { authModel } from "./lib/auth/effects";
 import Config from "./routes/Config.svelte";
 import Fallback from "./routes/Fallback.svelte";
 import Favorites from "./routes/Favorites.svelte";
@@ -61,8 +63,16 @@ export const routes: Readonly<Route<RouteNames>[]> = [
 export const options: RouterOptions<RouteNames> = { routes } as const;
 </script>
 
-<RouterContext {options}>
-    <Layout>
-        <RouterView />
-    </Layout>
-</RouterContext>
+{#if !$authModel.checked}
+    <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;color:var(--my-mid-gray);">
+        Cargando...
+    </div>
+{:else if $authModel.enabled && !$authModel.authenticated}
+    <LoginGate />
+{:else}
+    <RouterContext {options}>
+        <Layout>
+            <RouterView />
+        </Layout>
+    </RouterContext>
+{/if}

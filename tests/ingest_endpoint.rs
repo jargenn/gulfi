@@ -10,7 +10,9 @@ use axum::{
 use expect_test::{Expect, expect};
 use gulfi::embeddings::EmbeddingClient;
 use gulfi::ingest::{DocumentSummary, ensure_catalog_table, open_connection};
-use gulfi::server::routes::{IngestPreview, RuntimeConfig, UpdateConfigResponse};
+use gulfi::server::routes::{
+    AuthRuntime, AuthStatusResponse, IngestPreview, RuntimeConfig, UpdateConfigResponse,
+};
 use gulfi::server::startup::{ServerState, build_router};
 use http_body_util::BodyExt;
 use moka::future::Cache;
@@ -58,6 +60,8 @@ fn test_state() -> (ServerState, std::path::PathBuf) {
         settings: Arc::new(RwLock::new(settings)),
         config: Arc::new(RwLock::new(runtime_cfg)),
         config_path,
+        auth: AuthRuntime::default(),
+        tls_enabled: false,
     };
     (state, db_path)
 }
@@ -1369,6 +1373,272 @@ async fn test_update_and_reset_config_persists_yaml_and_updates_live_state() {
         .expect("reload reset config");
     assert_eq!(on_disk_reset.app_settings.port, 3000);
     assert!(on_disk_reset.embedding_provider.auth_token.is_none());
+
+    let _ = std::fs::remove_file(&config_path);
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}
+
+#[tokio::test]
+async fn test_auth_middleware_sqlite_sessions_bearer_and_logout() {
+    let (mut state, db_path) = test_state();
+    let config_path = state.config_path.clone();
+    {
+        let conn = state.db.lock().unwrap();
+        gulfi::ingest::setup_base_tables(&conn).expect("base tables");
+    }
+
+    let auth_settings = gulfi::server::configuration::AuthSettings {
+        password: Some(secrecy::SecretString::from("super-secret-admin-pass")),
+        api_token: Some(secrecy::SecretString::from("bearer-script-token-123")),
+        session_ttl_hours: 24,
+        allow_unauthenticated_remote: false,
+    };
+    state.auth = AuthRuntime::from_settings(&auth_settings).expect("auth runtime");
+    let app = build_router(state).expect("router");
+
+    // 1. Public health check & auth status work without credentials
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/health_check")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/auth/status")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let status: AuthStatusResponse = serde_json::from_slice(&bytes).expect("auth status json");
+    assert!(status.enabled);
+    assert!(!status.authenticated);
+
+    // 2. Protected routes reject unauthenticated requests with 401
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/documents")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // 3. Wrong password returns 401
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"password":"wrong-password"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // 4. Correct password returns 200 and sets HttpOnly session cookie persisted in SQLite
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"password":"super-secret-admin-pass"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let set_cookie = resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .expect("Set-Cookie header")
+        .to_str()
+        .expect("utf8 cookie")
+        .to_owned();
+    assert!(set_cookie.contains("HttpOnly"));
+    let cookie_pair = set_cookie.split(';').next().expect("cookie pair").to_owned();
+
+    // 5. Session cookie grants access to protected endpoints
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/documents")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // 6. Static Bearer api_token also grants access
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/documents")
+                .header(header::AUTHORIZATION, "Bearer bearer-script-token-123")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // 7. Logout revokes the SQLite session so the old cookie is rejected
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/auth/logout")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/documents")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    let _ = std::fs::remove_file(&config_path);
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}
+
+#[tokio::test]
+async fn test_non_loopback_bind_requires_auth_unless_overridden() {
+    let mut settings = gulfi::server::configuration::Settings::default();
+    settings.app_settings.host = "0.0.0.0".parse().unwrap();
+    settings.app_settings.port = 0;
+
+    let cfg_path = std::env::temp_dir().join("gulfi_remote_guard_test.yml");
+    let err = gulfi::server::startup::Application::build(&settings, cfg_path)
+        .await
+        .expect_err("non-loopback bind without auth must fail");
+    assert!(err.to_string().contains("Refusing to bind non-loopback address"));
+}
+
+#[tokio::test]
+async fn test_port_bind_fails_fast_instead_of_random_fallback() {
+    let occupied = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind occupied port");
+    let busy_port = occupied.local_addr().expect("local addr").port();
+
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
+    let db_path = std::env::temp_dir().join(format!("gulfi_busy_port_{nanos}.db"));
+    let cfg_path = std::env::temp_dir().join(format!("gulfi_busy_port_{nanos}.yml"));
+
+    let mut settings = gulfi::server::configuration::Settings::default();
+    settings.app_settings.port = busy_port;
+    settings.db_settings.path = db_path.clone();
+
+    let err = gulfi::server::startup::Application::build(&settings, cfg_path)
+        .await
+        .expect_err("binding an already-occupied port must fail fast");
+    assert!(err.to_string().contains("Failed to bind"));
+
+    drop(occupied);
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}
+
+#[tokio::test]
+async fn test_tls_validation_and_redirect_uri_and_secure_cookie() {
+    // 1. Partial TLS config fails fast
+    let mut settings = gulfi::server::configuration::Settings::default();
+    settings.tls_settings.cert_path = Some(std::path::PathBuf::from("/tmp/only-cert.pem"));
+    let cfg_path = std::env::temp_dir().join("gulfi_tls_invalid.yml");
+    let err = gulfi::server::startup::Application::build(&settings, cfg_path)
+        .await
+        .expect_err("cert_path without key_path must fail");
+    assert!(err.to_string().contains("Invalid TLS configuration"));
+
+    // 2. HTTPS redirect URI formatting
+    let uri: axum::http::Uri = "/api/search?q=rust".parse().unwrap();
+    assert_eq!(
+        gulfi::server::startup::build_https_redirect_uri("example.com:80", &uri, 443),
+        "https://example.com/api/search?q=rust"
+    );
+    assert_eq!(
+        gulfi::server::startup::build_https_redirect_uri("example.com:8080", &uri, 8443),
+        "https://example.com:8443/api/search?q=rust"
+    );
+
+    // 3. Session cookie includes Secure when tls_enabled is true
+    let (mut state, db_path) = test_state();
+    let config_path = state.config_path.clone();
+    {
+        let conn = state.db.lock().unwrap();
+        gulfi::ingest::setup_base_tables(&conn).expect("base tables");
+    }
+    let auth_settings = gulfi::server::configuration::AuthSettings {
+        password: Some(secrecy::SecretString::from("tls-pass")),
+        ..Default::default()
+    };
+    state.auth = AuthRuntime::from_settings(&auth_settings).expect("auth runtime");
+    state.tls_enabled = true;
+    let app = build_router(state).expect("router");
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"password":"tls-pass"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let set_cookie = resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .expect("Set-Cookie header")
+        .to_str()
+        .expect("utf8 cookie");
+    assert!(set_cookie.contains("; Secure"), "expected Secure flag on TLS cookie: {set_cookie}");
 
     let _ = std::fs::remove_file(&config_path);
     let _ = std::fs::remove_file(&db_path);

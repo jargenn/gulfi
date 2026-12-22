@@ -5,10 +5,13 @@ use axum::{
     body::Body,
     error_handling::HandleErrorLayer,
     extract::DefaultBodyLimit,
-    http::Request,
+    http::{Request, Uri, header},
+    middleware,
+    response::Redirect,
     routing::{delete, get, post},
     serve::Serve,
 };
+use axum_server::tls_rustls::RustlsConfig;
 use color_eyre::owo_colors::OwoColorize;
 use eyre::Result;
 use http::{Method, StatusCode};
@@ -38,10 +41,11 @@ use crate::server::configuration::Settings;
 use crate::server::formatter::ColoredOnResponse;
 use crate::server::into_http::HttpError;
 use crate::server::routes::{
-    RuntimeConfig, add_favoritos, auth, delete_document, delete_favoritos, delete_historial,
-    documents, favoritos, health_check, historial_detailed, historial_summary, ingest_document,
-    ingest_document_stream, preview_ingest, reset_runtime_config, runtime_config, search,
-    serve_assets, update_runtime_config,
+    AuthRuntime, RuntimeConfig, add_favoritos, auth_login, auth_logout, auth_status,
+    delete_document, delete_favoritos, delete_historial, documents, favoritos, health_check,
+    historial_detailed, historial_summary, ingest_document, ingest_document_stream, preview_ingest,
+    require_auth, reset_runtime_config, runtime_config, search, serve_assets,
+    update_runtime_config,
 };
 use crate::types::SearchStrategy;
 
@@ -61,6 +65,8 @@ pub struct ServerState {
     pub settings: Arc<RwLock<Settings>>,
     pub config: Arc<RwLock<RuntimeConfig>>,
     pub config_path: PathBuf,
+    pub auth: AuthRuntime,
+    pub tls_enabled: bool,
 }
 
 #[derive(Debug)]
@@ -158,21 +164,115 @@ impl ServerState {
     }
 }
 
+enum ServerMode {
+    Http(Serve<Router, Router>),
+    Https {
+        listener: std::net::TcpListener,
+        tls_config: RustlsConfig,
+        router: Router,
+        redirect_listener: Option<TcpListener>,
+    },
+}
+
+impl std::fmt::Debug for ServerMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ServerMode::Http(_) => f.write_str("ServerMode::Http(..)"),
+            ServerMode::Https { redirect_listener, .. } => f
+                .debug_struct("ServerMode::Https")
+                .field("has_redirect", &redirect_listener.is_some())
+                .finish(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Application {
     pub port: u16,
     pub host: IpAddr,
-    pub server: Serve<Router, Router>,
+    pub tls_enabled: bool,
+    server: ServerMode,
+}
+
+pub fn build_https_redirect_uri(host_header: &str, uri: &Uri, https_port: u16) -> String {
+    let bare_host = if host_header.starts_with('[') {
+        host_header.split(']').next().map_or(host_header, |h| &host_header[..=h.len()])
+    } else {
+        host_header.split(':').next().unwrap_or(host_header)
+    };
+    let authority =
+        if https_port == 443 { bare_host.to_owned() } else { format!("{bare_host}:{https_port}") };
+    let path_and_query = uri.path_and_query().map_or("/", http::uri::PathAndQuery::as_str);
+    format!("https://{authority}{path_and_query}")
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        signal::ctrl_c().await.expect("failed to install handler for ctrl+c");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("failed to install handler for SIGTERM")
+            .recv()
+            .await;
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {
+            info!("Received SIGINT, shutting down gracefully");
+        },
+        () = terminate => {
+            info!("Received SIGTERM, shutting down gracefully");
+        },
+    }
 }
 
 impl Application {
     /// # Errors
-    /// Fails if it's not capable of acquiring a port for`tokio::net::TcpListener`.
-    ///
-    /// # Panics
-    /// It panics if it's not able to get a port for the given address.
-    ///
+    /// Fails if configuration is invalid, TLS files cannot be loaded, or the configured address
+    /// cannot be bound.
     pub async fn build(configuration: &Settings, config_path: PathBuf) -> Result<Self> {
+        let host = configuration.app_settings.host;
+        if !host.is_loopback()
+            && !configuration.auth_settings.is_enabled()
+            && !configuration.auth_settings.allow_unauthenticated_remote
+        {
+            eyre::bail!(
+                "Refusing to bind non-loopback address {host} without authentication configured. \
+                 Set `auth_settings.password` or `auth_settings.api_token` in {}, \
+                 or set `auth_settings.allow_unauthenticated_remote: true` to override.",
+                config_path.display()
+            );
+        }
+
+        configuration
+            .tls_settings
+            .validate()
+            .map_err(|msg| eyre::eyre!("Invalid TLS configuration: {msg}"))?;
+
+        let tls_enabled = configuration.tls_settings.is_enabled();
+        let tls_config = if let (Some(cert_path), Some(key_path)) =
+            (&configuration.tls_settings.cert_path, &configuration.tls_settings.key_path)
+        {
+            #[allow(deprecated)]
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            Some(RustlsConfig::from_pem_file(cert_path, key_path).await.map_err(|err| {
+                eyre::eyre!(
+                    "Failed to load TLS certificate '{}' / key '{}': {err}",
+                    cert_path.display(),
+                    key_path.display()
+                )
+            })?)
+        } else {
+            None
+        };
+
+        let auth = AuthRuntime::from_settings(&configuration.auth_settings)?;
         let db_path = configuration.db_settings.path.clone();
         let conn = open_connection(&db_path)?;
         setup_base_tables(&conn)?;
@@ -183,23 +283,23 @@ impl Application {
         let address =
             format!("{}:{}", configuration.app_settings.host, configuration.app_settings.port);
 
-        let host = configuration.app_settings.host;
-        let listener = match TcpListener::bind(&address).await {
-            Ok(listener) => listener,
-            Err(err) => {
-                error!("{err}. Trying with another port...");
-                match TcpListener::bind(format!("{host}:0")).await {
-                    Ok(listener) => listener,
-                    Err(err) => {
-                        error!("There aren't available ports, closing application...");
-                        return Err(err.into());
-                    }
-                }
-            }
-        };
+        let listener = TcpListener::bind(&address)
+            .await
+            .map_err(|err| eyre::eyre!("Failed to bind {address}: {err}"))?;
 
         let port =
-            listener.local_addr().expect("It should be able to find the locall address").port();
+            listener.local_addr().expect("It should be able to find the local address").port();
+
+        let redirect_listener =
+            if let Some(http_port) = configuration.tls_settings.redirect_http_port {
+                let redirect_addr = format!("{host}:{http_port}");
+                let redir = TcpListener::bind(&redirect_addr).await.map_err(|err| {
+                    eyre::eyre!("Failed to bind HTTP redirect listener on {redirect_addr}: {err}")
+                })?;
+                Some(redir)
+            } else {
+                None
+            };
 
         let runtime_cfg = RuntimeConfig::from_settings(configuration, port, &config_path);
         let state = ServerState {
@@ -215,9 +315,19 @@ impl Application {
             settings: Arc::new(RwLock::new(configuration.clone())),
             config: Arc::new(RwLock::new(runtime_cfg)),
             config_path,
+            auth,
+            tls_enabled,
         };
 
-        Ok(Self { port, host, server: build_server(listener, state)? })
+        let server = if let Some(tls_config) = tls_config {
+            let router = build_router(state)?;
+            let std_listener = listener.into_std()?;
+            ServerMode::Https { listener: std_listener, tls_config, router, redirect_listener }
+        } else {
+            ServerMode::Http(build_server(listener, state)?)
+        };
+
+        Ok(Self { port, host, tls_enabled, server })
     }
 
     pub fn port(&self) -> u16 {
@@ -228,44 +338,75 @@ impl Application {
         self.host.to_string()
     }
 
+    pub fn scheme(&self) -> &'static str {
+        if self.tls_enabled { "https" } else { "http" }
+    }
+
     /// # Errors
     /// Fails if there is an inconvenient while programming the async task.
     ///
     /// # Panics
     /// Panics if it is unable to install the handler.
     pub async fn run_until_stopped(self) -> io::Result<()> {
-        self.server
-            .with_graceful_shutdown(
-                async move {
-                    let ctrl_c = async {
-                        signal::ctrl_c().await.expect("failed to install handler for ctrl+c");
-                    };
+        match self.server {
+            ServerMode::Http(server) => {
+                server
+                    .with_graceful_shutdown(
+                        shutdown_signal().instrument(info_span!("graceful-shutdown")),
+                    )
+                    .await
+            }
+            ServerMode::Https { listener, tls_config, router, redirect_listener } => {
+                let handle = axum_server::Handle::new();
+                let shutdown_handle = handle.clone();
+                let (redir_tx, redir_rx) = tokio::sync::oneshot::channel::<()>();
 
-                    #[cfg(unix)]
-                    let terminate = async {
-                        signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                            .expect("failed to install handler for ctrl+c")
-                            .recv()
-                            .await;
-                    };
-
-                    #[cfg(not(unix))]
-                    let terminate = std::future::pending::<()>();
-
-                    tokio::select! {
-                        () = ctrl_c => {
-                            info!("Received SIGINT");
-                            info!("Exiting immediately");
-                        },
-                        () = terminate => {
-                            info!("Received SIGINT");
-                            info!("Exiting immediately");
-                        },
+                tokio::spawn(
+                    async move {
+                        shutdown_signal().await;
+                        let _ = redir_tx.send(());
+                        shutdown_handle.graceful_shutdown(Some(Duration::from_secs(10)));
                     }
+                    .instrument(info_span!("graceful-shutdown")),
+                );
+
+                let https_port = self.port;
+                let fallback_host = self.host.to_string();
+                let redirect_task = redirect_listener.map(|redir_listener| {
+                    let redir_router = Router::new().fallback(move |req: Request<Body>| {
+                        let fallback_host = fallback_host.clone();
+                        async move {
+                            let host_header = req
+                                .headers()
+                                .get(header::HOST)
+                                .and_then(|v| v.to_str().ok())
+                                .unwrap_or(&fallback_host);
+                            let target =
+                                build_https_redirect_uri(host_header, req.uri(), https_port);
+                            Redirect::permanent(&target)
+                        }
+                    });
+                    tokio::spawn(async move {
+                        let _ = axum::serve(redir_listener, redir_router)
+                            .with_graceful_shutdown(async {
+                                let _ = redir_rx.await;
+                            })
+                            .await;
+                    })
+                });
+
+                let result = axum_server::from_tcp_rustls(listener, tls_config)
+                    .handle(handle)
+                    .serve(router.into_make_service())
+                    .await;
+
+                if let Some(task) = redirect_task {
+                    let _ = task.await;
                 }
-                .instrument(info_span!("graceful-shutdown")),
-            )
-            .await
+
+                result
+            }
+        }
     }
 }
 
@@ -293,19 +434,25 @@ pub fn build_router(state: ServerState) -> Result<Router> {
     let frontend_routes =
         Router::new().route("/assets/*path", get(serve_assets)).fallback(serve_assets);
 
-    let api_routes = Router::new()
+    let protected_api_routes = Router::new()
         .nest("/api", search_routes)
         .nest("/api", historial_routes)
         .nest("/api", ingest_routes)
-        .route("/api/auth", get(auth))
         .route("/api/config", get(runtime_config).put(update_runtime_config))
         .route("/api/config/reset", post(reset_runtime_config))
-        .route("/api/health_check", get(health_check))
         .route("/api/:doc/favorites", get(favoritos).post(add_favoritos).delete(delete_favoritos))
         .route("/api/documents", get(documents))
-        .route("/api/documents/:doc", delete(delete_document));
+        .route("/api/documents/:doc", delete(delete_document))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
-    let mut server = api_routes.merge(frontend_routes).with_state(state);
+    let public_api_routes = Router::new()
+        .route("/api/health_check", get(health_check))
+        .route("/api/auth/status", get(auth_status))
+        .route("/api/auth/login", post(auth_login))
+        .route("/api/auth/logout", post(auth_logout));
+
+    let mut server =
+        protected_api_routes.merge(public_api_routes).merge(frontend_routes).with_state(state);
 
     if cfg!(debug_assertions) {
         let cors = CorsLayer::new()
@@ -357,7 +504,7 @@ where
 {
     match Application::build(&configuration, config_path).await {
         Ok(app) => {
-            let url = format!("http://{}:{}", app.host(), app.port());
+            let url = format!("{}://{}:{}", app.scheme(), app.host(), app.port());
             tracing::debug!(?configuration, "Loaded runtime configuration");
             let name = configuration.app_settings.name;
             let version = env!("CARGO_PKG_VERSION");
