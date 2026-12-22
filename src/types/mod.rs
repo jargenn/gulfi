@@ -14,6 +14,17 @@ pub enum SearchStrategy {
     ReciprocalRankFusion,
 }
 
+impl SearchStrategy {
+    /// Returns `true` when this strategy requires generating a query embedding vector.
+    #[must_use]
+    pub const fn requires_embedding(self) -> bool {
+        match self {
+            Self::Fts => false,
+            Self::ReciprocalRankFusion => true,
+        }
+    }
+}
+
 impl std::fmt::Display for SearchStrategy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

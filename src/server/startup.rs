@@ -120,43 +120,40 @@ impl ServerState {
         strategy: SearchStrategy,
         span: &Span,
     ) -> Result<CacheResult<Arc<Vec<f32>>>, CacheError> {
-        match strategy {
-            SearchStrategy::ReciprocalRankFusion => {
-                let provider = self.embedding_client();
-                let key = EmbeddingCacheKey {
-                    endpoint_url: provider.endpoint_url.clone(),
-                    model: provider.model.clone(),
-                    dimensions: provider.dimensions,
-                    query: query.to_owned(),
-                };
+        if !strategy.requires_embedding() {
+            span.record("source", "dynamic");
+            return Ok(CacheResult::Skip);
+        }
 
-                let entry = self
-                    .embeddings_cache
-                    .entry(key)
-                    .or_try_insert_with(async {
-                        provider
-                            // TODO: Add support for retries
-                            .embed_single(query, client)
-                            .instrument(info_span!("embedding.request"))
-                            .await
-                            .map(Arc::new)
-                            .map_err(|e| e.to_string())
-                    })
+        let provider = self.embedding_client();
+        let key = EmbeddingCacheKey {
+            endpoint_url: provider.endpoint_url.clone(),
+            model: provider.model.clone(),
+            dimensions: provider.dimensions,
+            query: query.to_owned(),
+        };
+
+        let entry = self
+            .embeddings_cache
+            .entry(key)
+            .or_try_insert_with(async {
+                provider
+                    // TODO: Add support for retries
+                    .embed_single(query, client)
+                    .instrument(info_span!("embedding.request"))
                     .await
-                    .map_err(|err| CacheError::EmbeddingError(err.to_string()))?;
+                    .map(Arc::new)
+                    .map_err(|e| e.to_string())
+            })
+            .await
+            .map_err(|err| CacheError::EmbeddingError(err.to_string()))?;
 
-                if entry.is_fresh() {
-                    span.record("source", "miss");
-                    Ok(CacheResult::Miss(entry.into_value()))
-                } else {
-                    span.record("source", "hit");
-                    Ok(CacheResult::Hit(entry.into_value()))
-                }
-            }
-            SearchStrategy::Fts => {
-                span.record("source", "dynamic");
-                Ok(CacheResult::Skip)
-            }
+        if entry.is_fresh() {
+            span.record("source", "miss");
+            Ok(CacheResult::Miss(entry.into_value()))
+        } else {
+            span.record("source", "hit");
+            Ok(CacheResult::Hit(entry.into_value()))
         }
     }
 }

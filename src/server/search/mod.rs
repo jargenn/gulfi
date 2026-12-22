@@ -1,3 +1,5 @@
+pub mod fusion;
+
 use std::{
     collections::{BTreeMap, HashMap},
     fmt::Write as _,
@@ -7,13 +9,15 @@ use std::{
 use crate::ingest::Document;
 use crate::query::{Constraint, Filter, Query};
 use crate::types::SearchStrategy;
-use crate::vector::search_top_k;
+use crate::vector::{ExactScanRetriever, VectorQuery, VectorRetriever};
 use reqwest::Client;
 use rusqlite::{Connection, ToSql, types::ValueRef};
 use serde::{Deserialize, Serialize};
 use tracing::{info_span, instrument};
 
 use crate::server::{into_http::HttpError, startup::ServerState};
+
+pub use fusion::{FtsMatch, FusedMatch, FusionParams, HybridFusion, ReciprocalRankFusion};
 
 const DEFAULT_SEARCH_LIMIT: i64 = 1000;
 
@@ -188,8 +192,6 @@ pub fn build_fts_match_expr(raw: &str) -> String {
     }
 }
 
-const RRF_K: f64 = 60.0;
-
 #[derive(Debug, Clone, Serialize)]
 pub struct SearchResult {
     pub columns: Vec<String>,
@@ -203,7 +205,13 @@ pub fn execute_search(
 ) -> Result<SearchResult, HttpError> {
     match search.strategy {
         SearchStrategy::Fts => execute_fts_search(conn, search),
-        SearchStrategy::ReciprocalRankFusion => execute_rrf_search(conn, search, query_emb),
+        SearchStrategy::ReciprocalRankFusion => execute_hybrid_search(
+            conn,
+            search,
+            query_emb,
+            &ExactScanRetriever::cosine(),
+            &ReciprocalRankFusion::default(),
+        ),
     }
 }
 
@@ -286,19 +294,15 @@ pub fn build_fts_query(search: &StreamSearch) -> (String, Vec<(String, SqlParam)
     (sql, params)
 }
 
-#[derive(Default)]
-struct RrfEntry {
-    vec_rank: Option<i64>,
-    vec_distance: Option<f64>,
-    fts_rank: Option<i64>,
-    fts_score: Option<f64>,
-}
-
+/// Runs a hybrid search pipeline: SQL pre-filtered vector retrieval via `retriever`,
+/// SQL pre-filtered FTS5 candidate retrieval, fusion via `fusion`, and display row hydration.
 // gulfi[impl search.hybrid.rrf-prefilter]
-fn execute_rrf_search(
+pub fn execute_hybrid_search(
     conn: &Connection,
     search: &StreamSearch,
     query_emb: Option<Arc<Vec<f32>>>,
+    retriever: &dyn VectorRetriever,
+    fusion: &dyn HybridFusion,
 ) -> Result<SearchResult, HttpError> {
     let embedding = query_emb
         .ok_or_else(|| HttpError::Internal { err: "failed to create embedding".to_owned() })?;
@@ -323,19 +327,59 @@ fn execute_rrf_search(
     let filter_refs: Vec<(&str, &dyn ToSql)> =
         filter_params.iter().map(|(k, v)| (k.as_str(), v as &dyn ToSql)).collect();
 
-    // 1. Vector top-k (pure Rust exact cosine with SQL pre-filtering)
-    let vec_matches = search_top_k(
+    // 1. Vector top-k candidates (with SQL pre-filtering)
+    let vec_matches = retriever
+        .search(
+            conn,
+            &VectorQuery {
+                doc_name,
+                embedding: &embedding,
+                k: search.k_neighbors as usize,
+                filter_where: filter_where.as_deref(),
+                filter_params: filter_refs.as_slice(),
+            },
+        )
+        .map_err(|e| HttpError::Internal { err: format!("Vector search error: {e}") })?;
+
+    // 2. FTS5 candidates (with the same SQL pre-filtering)
+    let fts_matches = fetch_fts_candidates(
         conn,
         doc_name,
-        &embedding,
-        search.k_neighbors as usize,
+        &search.query.query,
         filter_where.as_deref(),
         filter_refs.as_slice(),
-    )
-    .map_err(|e| HttpError::Internal { err: format!("Vector search error: {e}") })?;
+    )?;
 
-    // 2. FTS5 matches (with the same SQL pre-filtering)
-    let fts_sql = match &filter_where {
+    // 3. Fuse vector and FTS rankings
+    let limit = usize::try_from(search.limit).unwrap_or(0);
+    let ranked = fusion.fuse(
+        &fts_matches,
+        &vec_matches,
+        FusionParams {
+            weight_fts: f64::from(search.weight_fts),
+            weight_vec: f64::from(search.weight_vec),
+            limit,
+        },
+    );
+
+    if ranked.is_empty() {
+        return Ok(SearchResult { columns, rows: Vec::new() });
+    }
+
+    // 4. Fetch display columns for matched row_ids in a single SQLite query
+    let out_rows = hydrate_hybrid_rows(conn, doc_name, &doc_fields, ranked)?;
+
+    Ok(SearchResult { columns, rows: out_rows })
+}
+
+fn fetch_fts_candidates(
+    conn: &Connection,
+    doc_name: &str,
+    raw_query: &str,
+    filter_where: Option<&str>,
+    filter_refs: &[(&str, &dyn ToSql)],
+) -> Result<Vec<FtsMatch>, HttpError> {
+    let fts_sql = match filter_where {
         Some(where_clause) => format!(
             "select rowid as row_id, row_number() over (order by rank) as rank_number, -rank as score
              from fts_{doc_name}
@@ -349,67 +393,34 @@ fn execute_rrf_search(
         ),
     };
 
-    let fts_query_param = SqlParam::Text(build_fts_match_expr(&search.query.query));
+    let fts_query_param = SqlParam::Text(build_fts_match_expr(raw_query));
     let mut fts_refs: Vec<(&str, &dyn ToSql)> = Vec::with_capacity(filter_refs.len() + 1);
     fts_refs.push((":query", &fts_query_param));
-    fts_refs.extend_from_slice(&filter_refs);
+    fts_refs.extend_from_slice(filter_refs);
 
-    let fts_matches: Vec<(i64, i64, f64)> = {
-        let mut stmt = conn.prepare_cached(&fts_sql).map_err(|e| HttpError::Internal {
-            err: format!("Failed to prepare RRF FTS query for '{doc_name}': {e}"),
-        })?;
-        stmt.query_map(fts_refs.as_slice(), |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, f64>(2)?))
-        })
-        .map_err(|e| HttpError::Internal {
-            err: format!("Failed to execute RRF FTS query for '{doc_name}': {e}"),
-        })?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| HttpError::Internal {
-            err: format!("Failed to read RRF FTS rows for '{doc_name}': {e}"),
-        })?
-    };
+    let mut stmt = conn.prepare_cached(&fts_sql).map_err(|e| HttpError::Internal {
+        err: format!("Failed to prepare hybrid FTS query for '{doc_name}': {e}"),
+    })?;
+    stmt.query_map(fts_refs.as_slice(), |row| {
+        Ok(FtsMatch { row_id: row.get(0)?, rank_number: row.get(1)?, score: row.get(2)? })
+    })
+    .map_err(|e| HttpError::Internal {
+        err: format!("Failed to execute hybrid FTS query for '{doc_name}': {e}"),
+    })?
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(|e| HttpError::Internal {
+        err: format!("Failed to read hybrid FTS rows for '{doc_name}': {e}"),
+    })
+}
 
-    // 3. Reciprocal Rank Fusion in Rust
-    let mut fused: HashMap<i64, RrfEntry> =
-        HashMap::with_capacity(vec_matches.len() + fts_matches.len());
-
-    for vm in vec_matches {
-        let entry = fused.entry(vm.row_id).or_default();
-        entry.vec_rank = Some(vm.rank_number);
-        entry.vec_distance = Some(vm.distance);
-    }
-
-    for (row_id, rank_number, score) in fts_matches {
-        let entry = fused.entry(row_id).or_default();
-        entry.fts_rank = Some(rank_number);
-        entry.fts_score = Some(score);
-    }
-
-    if fused.is_empty() {
-        return Ok(SearchResult { columns, rows: Vec::new() });
-    }
-
-    let weight_fts = f64::from(search.weight_fts);
-    let weight_vec = f64::from(search.weight_vec);
-
-    let mut ranked: Vec<(i64, RrfEntry, f64)> = fused
-        .into_iter()
-        .map(|(row_id, entry)| {
-            let fts_term = entry.fts_rank.map_or(0.0, |r| 1.0 / (RRF_K + r as f64)) * weight_fts;
-            let vec_term = entry.vec_rank.map_or(0.0, |r| 1.0 / (RRF_K + r as f64)) * weight_vec;
-            (row_id, entry, fts_term + vec_term)
-        })
-        .collect();
-
-    ranked.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
-    if search.limit > 0 {
-        ranked.truncate(search.limit as usize);
-    }
-
-    // 4. Fetch display columns for matched row_ids in a single SQLite query
+fn hydrate_hybrid_rows(
+    conn: &Connection,
+    doc_name: &str,
+    doc_fields: &[&str],
+    ranked: Vec<FusedMatch>,
+) -> Result<Vec<Vec<String>>, HttpError> {
     let mut fields_select = String::new();
-    for field in &doc_fields {
+    for field in doc_fields {
         let _ = write!(fields_select, "{doc_name}.\"{field}\", ");
     }
     let placeholders = vec!["?"; ranked.len()].join(", ");
@@ -417,7 +428,7 @@ fn execute_rrf_search(
         "select {doc_name}._gulfi_id, {fields_select}{doc_name}._gulfi_vec_input from {doc_name} where {doc_name}._gulfi_id in ({placeholders})"
     );
 
-    let id_params: Vec<i64> = ranked.iter().map(|(id, _, _)| *id).collect();
+    let id_params: Vec<i64> = ranked.iter().map(|hit| hit.row_id).collect();
     let mut row_fields_map: HashMap<i64, Vec<String>> = HashMap::with_capacity(ranked.len());
     {
         let mut stmt = conn.prepare(&fetch_sql).map_err(|e| HttpError::Internal {
@@ -442,21 +453,21 @@ fn execute_rrf_search(
     }
 
     let mut out_rows = Vec::with_capacity(ranked.len());
-    for (row_id, entry, combined_rank) in ranked {
-        let Some(field_vals) = row_fields_map.remove(&row_id) else {
+    for hit in ranked {
+        let Some(field_vals) = row_fields_map.remove(&hit.row_id) else {
             continue;
         };
         let mut vals = Vec::with_capacity(field_vals.len() + 5);
-        vals.push(format!("{combined_rank:.3}"));
+        vals.push(format!("{:.3}", hit.score));
         vals.extend(field_vals);
-        vals.push(entry.vec_rank.map_or_else(String::new, |r| r.to_string()));
-        vals.push(entry.fts_rank.map_or_else(String::new, |r| r.to_string()));
-        vals.push(entry.vec_distance.map_or_else(String::new, |d| format!("{d:.3}")));
-        vals.push(entry.fts_score.map_or_else(String::new, |s| format!("{s:.3}")));
+        vals.push(hit.vec_rank.map_or_else(String::new, |r| r.to_string()));
+        vals.push(hit.fts_rank.map_or_else(String::new, |r| r.to_string()));
+        vals.push(hit.vec_distance.map_or_else(String::new, |d| format!("{d:.3}")));
+        vals.push(hit.fts_score.map_or_else(String::new, |s| format!("{s:.3}")));
         out_rows.push(vals);
     }
 
-    Ok(SearchResult { columns, rows: out_rows })
+    Ok(out_rows)
 }
 
 fn build_conditions(
