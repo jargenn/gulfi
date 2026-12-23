@@ -62,6 +62,7 @@ fn test_state() -> (ServerState, std::path::PathBuf) {
         config_path,
         auth: AuthRuntime::default(),
         tls_enabled: false,
+        ingest_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
     };
     (state, db_path)
 }
@@ -1644,4 +1645,148 @@ async fn test_tls_validation_and_redirect_uri_and_secure_cookie() {
     let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
     let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}
+
+#[tokio::test]
+async fn test_edge_hardening_security_headers_rate_limit_concurrency_and_500_sanitization() {
+    use axum::response::IntoResponse;
+
+    // 1. Security headers without TLS (no HSTS)
+    let (state_http, db_path_http) = test_state();
+    let cfg_path_http = state_http.config_path.clone();
+    let app_http = build_router(state_http).expect("router");
+    let resp = app_http
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/health_check")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    assert_eq!(resp.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
+    assert_eq!(resp.headers().get(header::X_FRAME_OPTIONS).unwrap(), "DENY");
+    assert_eq!(resp.headers().get(header::REFERRER_POLICY).unwrap(), "no-referrer");
+    assert!(resp.headers().contains_key(header::CONTENT_SECURITY_POLICY));
+    assert!(!resp.headers().contains_key(header::STRICT_TRANSPORT_SECURITY));
+
+    // 2. Security headers with TLS (HSTS present) + login rate limiting (burst = 5)
+    let (mut state_tls, db_path_tls) = test_state();
+    let cfg_path_tls = state_tls.config_path.clone();
+    {
+        let conn = state_tls.db.lock().unwrap();
+        gulfi::ingest::setup_base_tables(&conn).expect("base tables");
+    }
+    let auth_settings = gulfi::server::configuration::AuthSettings {
+        password: Some(secrecy::SecretString::from("hardening-pass")),
+        ..Default::default()
+    };
+    state_tls.auth = AuthRuntime::from_settings(&auth_settings).expect("auth runtime");
+    state_tls.tls_enabled = true;
+    // Saturate ingest semaphore to test 503 rejection
+    let held_permits =
+        Arc::clone(&state_tls.ingest_semaphore).try_acquire_many_owned(2).expect("permits");
+    let app_tls = build_router(state_tls).expect("router");
+
+    let hsts_resp = app_tls
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/health_check")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        hsts_resp.headers().get(header::STRICT_TRANSPORT_SECURITY).unwrap(),
+        "max-age=31536000; includeSubDomains"
+    );
+
+    // 5 bad login attempts consume the burst; 6th must return 429 + Retry-After
+    for _ in 0..5 {
+        let r = app_tls
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/auth/login")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"password":"wrong"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+    }
+    let limited = app_tls
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"password":"wrong"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(limited.headers().contains_key(header::RETRY_AFTER));
+    let limited_body = limited.into_body().collect().await.unwrap().to_bytes();
+    let limited_json: serde_json::Value = serde_json::from_slice(&limited_body).unwrap();
+    assert_eq!(limited_json["code"], "rate_limited");
+
+    // 3. Saturated ingest semaphore returns 503 immediately
+    let (state_busy, db_path_busy) = test_state();
+    let cfg_path_busy = state_busy.config_path.clone();
+    let busy_permits =
+        Arc::clone(&state_busy.ingest_semaphore).try_acquire_many_owned(2).expect("permits");
+    let app_busy = build_router(state_busy).expect("router");
+    let boundary = "----BusyBoundary";
+    let body = build_multipart_body(
+        boundary,
+        &[
+            ("embed_cols", None, None, b"bio"),
+            ("file", Some("a.csv"), Some("text/csv"), b"email,bio\na@b.com,hi\n"),
+        ],
+    );
+    let busy_resp = app_busy
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/ingest")
+                .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(busy_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let busy_body = busy_resp.into_body().collect().await.unwrap().to_bytes();
+    let busy_json: serde_json::Value = serde_json::from_slice(&busy_body).unwrap();
+    assert_eq!(busy_json["code"], "service_unavailable");
+
+    // 4. HttpError::Internal sanitizes internal details from client response
+    let internal_resp = gulfi::server::into_http::HttpError::Internal {
+        err: "sqlite error at /secret/internal/path.db".to_owned(),
+    }
+    .into_response();
+    assert_eq!(internal_resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let internal_body = internal_resp.into_body().collect().await.unwrap().to_bytes();
+    let internal_json: serde_json::Value = serde_json::from_slice(&internal_body).unwrap();
+    assert_eq!(internal_json["code"], "internal_error");
+    assert_eq!(internal_json["err"], "Internal server error");
+    assert!(!internal_body.windows(6).any(|w| w == b"secret"));
+
+    drop(held_permits);
+    drop(busy_permits);
+    for p in [cfg_path_http, db_path_http, cfg_path_tls, db_path_tls, cfg_path_busy, db_path_busy] {
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(format!("{}-wal", p.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", p.display()));
+    }
 }

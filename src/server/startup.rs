@@ -1,44 +1,48 @@
 use crate::embeddings::EmbeddingClient;
 use crate::ingest::{open_connection, setup_base_tables};
 use axum::{
-    BoxError, Extension, Router,
+    Extension, Router,
     body::Body,
-    error_handling::HandleErrorLayer,
     extract::DefaultBodyLimit,
     http::{Request, Uri, header},
     middleware,
     response::Redirect,
     routing::{delete, get, post},
-    serve::Serve,
 };
 use axum_server::tls_rustls::RustlsConfig;
 use color_eyre::owo_colors::OwoColorize;
 use eyre::Result;
 use http::{Method, StatusCode};
+use hyper_util::rt::TokioTimer;
 use moka::future::Cache;
 use reqwest::Client;
 use rusqlite::Connection;
 use std::io;
 use std::{
-    net::IpAddr,
+    net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant},
 };
-use tower::buffer::BufferLayer;
+use tower::{ServiceBuilder, limit::ConcurrencyLimitLayer};
 use tower_http::{
     compression::CompressionLayer,
     cors::{Any, CorsLayer},
+    timeout::TimeoutLayer,
     trace::TraceLayer,
 };
 
-use tokio::{net::TcpListener, signal};
-use tower::ServiceBuilder;
+use tokio::{net::TcpListener, signal, sync::Semaphore};
 use tower_request_id::RequestIdLayer;
 use tracing::{Instrument, Level, Span, error, info, info_span, instrument};
 
 use crate::server::configuration::Settings;
 use crate::server::formatter::ColoredOnResponse;
+use crate::server::hardening::{
+    DEFAULT_HTTP1_HEADER_READ_TIMEOUT, DEFAULT_MAX_CONCURRENT_INGESTS,
+    DEFAULT_MAX_IN_FLIGHT_REQUESTS, DEFAULT_REQUEST_TIMEOUT, IpRateLimiter, rate_limit_middleware,
+    security_headers_middleware,
+};
 use crate::server::into_http::HttpError;
 use crate::server::routes::{
     AuthRuntime, RuntimeConfig, add_favoritos, auth_login, auth_logout, auth_status,
@@ -67,6 +71,7 @@ pub struct ServerState {
     pub config_path: PathBuf,
     pub auth: AuthRuntime,
     pub tls_enabled: bool,
+    pub ingest_semaphore: Arc<Semaphore>,
 }
 
 #[derive(Debug)]
@@ -165,7 +170,10 @@ impl ServerState {
 }
 
 enum ServerMode {
-    Http(Serve<Router, Router>),
+    Http {
+        listener: std::net::TcpListener,
+        router: Router,
+    },
     Https {
         listener: std::net::TcpListener,
         tls_config: RustlsConfig,
@@ -177,7 +185,7 @@ enum ServerMode {
 impl std::fmt::Debug for ServerMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ServerMode::Http(_) => f.write_str("ServerMode::Http(..)"),
+            ServerMode::Http { .. } => f.write_str("ServerMode::Http(..)"),
             ServerMode::Https { redirect_listener, .. } => f
                 .debug_struct("ServerMode::Https")
                 .field("has_redirect", &redirect_listener.is_some())
@@ -317,14 +325,15 @@ impl Application {
             config_path,
             auth,
             tls_enabled,
+            ingest_semaphore: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_INGESTS)),
         };
 
+        let router = build_router(state)?;
+        let std_listener = listener.into_std()?;
         let server = if let Some(tls_config) = tls_config {
-            let router = build_router(state)?;
-            let std_listener = listener.into_std()?;
             ServerMode::Https { listener: std_listener, tls_config, router, redirect_listener }
         } else {
-            ServerMode::Http(build_server(listener, state)?)
+            ServerMode::Http { listener: std_listener, router }
         };
 
         Ok(Self { port, host, tls_enabled, server })
@@ -349,12 +358,26 @@ impl Application {
     /// Panics if it is unable to install the handler.
     pub async fn run_until_stopped(self) -> io::Result<()> {
         match self.server {
-            ServerMode::Http(server) => {
+            ServerMode::Http { listener, router } => {
+                let handle = axum_server::Handle::new();
+                let shutdown_handle = handle.clone();
+
+                tokio::spawn(
+                    async move {
+                        shutdown_signal().await;
+                        shutdown_handle.graceful_shutdown(Some(Duration::from_secs(10)));
+                    }
+                    .instrument(info_span!("graceful-shutdown")),
+                );
+
+                let mut server = axum_server::from_tcp(listener).handle(handle);
                 server
-                    .with_graceful_shutdown(
-                        shutdown_signal().instrument(info_span!("graceful-shutdown")),
-                    )
-                    .await
+                    .http_builder()
+                    .http1()
+                    .timer(TokioTimer::new())
+                    .header_read_timeout(DEFAULT_HTTP1_HEADER_READ_TIMEOUT);
+
+                server.serve(router.into_make_service_with_connect_info::<SocketAddr>()).await
             }
             ServerMode::Https { listener, tls_config, router, redirect_listener } => {
                 let handle = axum_server::Handle::new();
@@ -395,10 +418,15 @@ impl Application {
                     })
                 });
 
-                let result = axum_server::from_tcp_rustls(listener, tls_config)
-                    .handle(handle)
-                    .serve(router.into_make_service())
-                    .await;
+                let mut server = axum_server::from_tcp_rustls(listener, tls_config).handle(handle);
+                server
+                    .http_builder()
+                    .http1()
+                    .timer(TokioTimer::new())
+                    .header_read_timeout(DEFAULT_HTTP1_HEADER_READ_TIMEOUT);
+
+                let result =
+                    server.serve(router.into_make_service_with_connect_info::<SocketAddr>()).await;
 
                 if let Some(task) = redirect_task {
                     let _ = task.await;
@@ -413,43 +441,61 @@ impl Application {
 const MAX_INGEST_BODY_BYTES: usize = 100 * 1024 * 1024;
 
 pub fn build_router(state: ServerState) -> Result<Router> {
+    let tls_enabled = state.tls_enabled;
+    let api_limiter = IpRateLimiter::api();
+    let request_timeout =
+        TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, DEFAULT_REQUEST_TIMEOUT);
+
     let historial_routes = Router::new()
         .route("/:doc/history", get(historial_summary).delete(delete_historial))
         .route("/:doc/history-full", get(historial_detailed));
 
-    let search_routes = Router::new().route("/search", get(search)).layer(
-        ServiceBuilder::new()
-            .layer(HandleErrorLayer::new(|err: BoxError| async move {
-                (StatusCode::TOO_MANY_REQUESTS, format!("Unhandled error {err}"))
-            }))
-            .layer(BufferLayer::new(1024)), // .layer(RateLimitLayer::new(1000, Duration::from_secs(1))),
-    );
+    let search_routes = Router::new().route("/search", get(search));
 
+    // Ingest endpoints skip the 30s request timeout so large uploads & NDJSON streams can finish.
     let ingest_routes = Router::new()
         .route("/ingest", post(ingest_document))
         .route("/ingest/stream", post(ingest_document_stream))
         .route("/ingest/preview", post(preview_ingest))
-        .layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES));
+        .layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES))
+        .route_layer(middleware::from_fn_with_state(
+            IpRateLimiter::ingest(),
+            rate_limit_middleware,
+        ));
 
     let frontend_routes =
         Router::new().route("/assets/*path", get(serve_assets)).fallback(serve_assets);
 
-    let protected_api_routes = Router::new()
+    let standard_protected_api_routes = Router::new()
         .nest("/api", search_routes)
         .nest("/api", historial_routes)
-        .nest("/api", ingest_routes)
         .route("/api/config", get(runtime_config).put(update_runtime_config))
         .route("/api/config/reset", post(reset_runtime_config))
         .route("/api/:doc/favorites", get(favoritos).post(add_favoritos).delete(delete_favoritos))
         .route("/api/documents", get(documents))
         .route("/api/documents/:doc", delete(delete_document))
+        .layer(request_timeout)
+        .route_layer(middleware::from_fn_with_state(api_limiter.clone(), rate_limit_middleware));
+
+    let protected_api_routes = standard_protected_api_routes
+        .nest("/api", ingest_routes)
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
-    let public_api_routes = Router::new()
-        .route("/api/health_check", get(health_check))
-        .route("/api/auth/status", get(auth_status))
+    let login_route = Router::new()
         .route("/api/auth/login", post(auth_login))
-        .route("/api/auth/logout", post(auth_logout));
+        .layer(request_timeout)
+        .route_layer(middleware::from_fn_with_state(IpRateLimiter::login(), rate_limit_middleware));
+
+    let auth_session_routes = Router::new()
+        .route("/api/auth/status", get(auth_status))
+        .route("/api/auth/logout", post(auth_logout))
+        .layer(request_timeout)
+        .route_layer(middleware::from_fn_with_state(api_limiter, rate_limit_middleware));
+
+    let health_route =
+        Router::new().route("/api/health_check", get(health_check)).layer(request_timeout);
+
+    let public_api_routes = health_route.merge(login_route).merge(auth_session_routes);
 
     let mut server =
         protected_api_routes.merge(public_api_routes).merge(frontend_routes).with_state(state);
@@ -467,6 +513,8 @@ pub fn build_router(state: ServerState) -> Result<Router> {
         .layer(Extension(reqwest::ClientBuilder::new().timeout(Duration::from_secs(5)).build()?))
         .layer(
             ServiceBuilder::new()
+                .layer(ConcurrencyLimitLayer::new(DEFAULT_MAX_IN_FLIGHT_REQUESTS))
+                .layer(middleware::from_fn_with_state(tls_enabled, security_headers_middleware))
                 .layer(
                     TraceLayer::new_for_http()
                         .make_span_with(|request: &Request<Body>| {
@@ -485,11 +533,6 @@ pub fn build_router(state: ServerState) -> Result<Router> {
         .layer(CompressionLayer::new());
 
     Ok(server)
-}
-
-pub fn build_server(listener: TcpListener, state: ServerState) -> Result<Serve<Router, Router>> {
-    let router = build_router(state)?;
-    Ok(axum::serve(listener, router))
 }
 
 pub async fn run_server_with_hook<F>(

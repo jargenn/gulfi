@@ -29,6 +29,7 @@ pub enum HttpError {
     AuthError { msg: String, err: String },
     MissingDocument { msg: String },
     InvalidInput { msg: String },
+    ServiceUnavailable { msg: String },
     Internal { err: String },
     BadRequest { message: String, valid_fields: Vec<String>, invalid_fields: Vec<String> },
     Parsing(ParsingError),
@@ -63,11 +64,16 @@ impl HttpError {
         HttpError::InvalidInput { msg: message.into() }
     }
 
+    pub fn service_unavailable(message: impl Into<String>) -> Self {
+        HttpError::ServiceUnavailable { msg: message.into() }
+    }
+
     pub fn code(&self) -> &'static str {
         match self {
             HttpError::AuthError { .. } => "auth_error",
             HttpError::MissingDocument { .. } => "missing_document",
             HttpError::InvalidInput { .. } => "invalid_input",
+            HttpError::ServiceUnavailable { .. } => "service_unavailable",
             HttpError::Internal { .. } => "internal_error",
             HttpError::BadRequest { .. } => "invalid_fields",
             HttpError::Parsing(ParsingError::InvalidToken(_)) => "invalid_token",
@@ -130,15 +136,21 @@ impl IntoResponse for HttpError {
                     .into_response()
             }
 
+            HttpError::ServiceUnavailable { msg } => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "code": code, "err": msg, "date": date })),
+            )
+                .into_response(),
+
             HttpError::AuthError { msg, err } => (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "code": code, "msg": msg, "err": err, "date": date })),
             )
                 .into_response(),
 
-            HttpError::Internal { err } => (
+            HttpError::Internal { .. } => (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "code": code, "err": err, "date": date })),
+                Json(json!({ "code": code, "err": "Internal server error", "date": date })),
             )
                 .into_response(),
             HttpError::BadRequest { message, valid_fields, invalid_fields } => (
@@ -211,7 +223,9 @@ impl fmt::Display for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let msg = match self {
             HttpError::AuthError { msg, err } => format!("{msg}{err}"),
-            HttpError::MissingDocument { msg } | HttpError::InvalidInput { msg } => msg.to_owned(),
+            HttpError::MissingDocument { msg }
+            | HttpError::InvalidInput { msg }
+            | HttpError::ServiceUnavailable { msg } => msg.to_owned(),
             HttpError::Internal { err } => err.to_owned(),
             HttpError::BadRequest { message, .. } => message.to_owned(),
             HttpError::Parsing(parsing_error) => parsing_error.to_string(),

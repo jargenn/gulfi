@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use axum::{
@@ -129,6 +130,12 @@ pub async fn ingest_document(
     State(app): State<ServerState>,
     multipart: Multipart,
 ) -> Result<(StatusCode, Json<IngestReport>), HttpError> {
+    let _permit = Arc::clone(&app.ingest_semaphore).try_acquire_owned().map_err(|_| {
+        HttpError::service_unavailable(
+            "An ingest job is already in progress. Please try again shortly.",
+        )
+    })?;
+
     let (mut files, options) = parse_ingest_multipart(multipart).await?;
 
     if files.is_empty() {
@@ -208,6 +215,12 @@ pub async fn ingest_document_stream(
     State(app): State<ServerState>,
     multipart: Multipart,
 ) -> Result<Response, HttpError> {
+    let permit = Arc::clone(&app.ingest_semaphore).try_acquire_owned().map_err(|_| {
+        HttpError::service_unavailable(
+            "An ingest job is already in progress. Please try again shortly.",
+        )
+    })?;
+
     let (mut files, options) = parse_ingest_multipart(multipart).await?;
 
     if files.is_empty() {
@@ -292,6 +305,7 @@ pub async fn ingest_document_stream(
     });
 
     tokio::spawn(async move {
+        let _permit = permit;
         let result = app
             .with_db(move |conn| {
                 crate::ingest::ingest(conn, source, &options, client.as_ref(), Some(&event_tx))
