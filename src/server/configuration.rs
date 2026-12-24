@@ -1,6 +1,7 @@
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use std::{
+    collections::HashMap,
     fs::{DirBuilder, OpenOptions, read_to_string},
     io::Write as _,
     net::{IpAddr, Ipv4Addr},
@@ -13,6 +14,34 @@ where
     D: serde::Deserializer<'de>,
 {
     Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn deserialize_optional_path<'de, D>(deserializer: D) -> Result<Option<PathBuf>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<String>::deserialize(deserializer)?;
+    Ok(opt.and_then(|s| {
+        let trimmed = s.trim();
+        if trimmed.is_empty() { None } else { Some(PathBuf::from(trimmed)) }
+    }))
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    #[default]
+    Compact,
+    Json,
+}
+
+impl std::fmt::Display for LogFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LogFormat::Compact => f.write_str("compact"),
+            LogFormat::Json => f.write_str("json"),
+        }
+    }
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -160,7 +189,9 @@ pub struct ApplicationSettings {
     pub port: u16,
     pub host: IpAddr,
     pub log_level: String,
-    pub log_file: PathBuf,
+    #[serde(deserialize_with = "deserialize_optional_path")]
+    pub log_file: Option<PathBuf>,
+    pub log_format: LogFormat,
     pub open_browser: bool,
 }
 
@@ -171,7 +202,8 @@ impl Default for ApplicationSettings {
             port: 3000,
             host: IpAddr::V4(Ipv4Addr::LOCALHOST),
             log_level: "info".to_owned(),
-            log_file: PathBuf::from("./gulfi.log"),
+            log_file: Some(PathBuf::from("./gulfi.log")),
+            log_format: LogFormat::Compact,
             open_browser: false,
         }
     }
@@ -235,6 +267,10 @@ fn yaml_quote(raw: &str) -> String {
 /// Renders a YAML configuration file representing `settings`.
 #[must_use]
 pub fn render_config_yaml(settings: &Settings) -> String {
+    let log_file_line = match &settings.app_settings.log_file {
+        Some(p) => format!("  log_file: {}", yaml_quote(&p.display().to_string())),
+        None => "  log_file: null".to_owned(),
+    };
     let auth_line = match &settings.embedding_provider.auth_token {
         Some(token) if !token.expose_secret().trim().is_empty() => {
             format!("  auth_token: {}", yaml_quote(token.expose_secret()))
@@ -283,7 +319,8 @@ app_settings:
   port: {}
   host: {}
   log_level: {}
-  log_file: {}
+{}
+  log_format: {}
   open_browser: {}
 embedding_provider:
   endpoint_url: {}
@@ -310,7 +347,8 @@ tls_settings:
         settings.app_settings.port,
         yaml_quote(&settings.app_settings.host.to_string()),
         yaml_quote(&settings.app_settings.log_level),
-        yaml_quote(&settings.app_settings.log_file.display().to_string()),
+        log_file_line,
+        yaml_quote(&settings.app_settings.log_format.to_string()),
         settings.app_settings.open_browser,
         yaml_quote(&settings.embedding_provider.endpoint_url),
         auth_line,
@@ -367,11 +405,20 @@ pub fn ensure_default_config_file(path: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
-/// Loads configuration from `config_path` if provided, or from [`default_config_path()`].
+/// Loads configuration from `config_path` if provided, or from [`default_config_path()`],
+/// applying `GULFI_*` environment variable overrides (using `__` for nested fields).
 ///
 /// When `config_path` is `None` and the default XDG config file does not exist yet, Gulfi
 /// writes [`Settings::default()`] to that path and returns the default settings.
 pub fn get_configuration_from(config_path: Option<&Path>) -> Result<Settings, config::ConfigError> {
+    get_configuration_from_with_env(config_path, None)
+}
+
+/// Loads configuration with an optional explicit environment map (primarily for deterministic tests).
+pub fn get_configuration_from_with_env(
+    config_path: Option<&Path>,
+    env_override: Option<HashMap<String, String>>,
+) -> Result<Settings, config::ConfigError> {
     let path = if let Some(custom) = config_path {
         custom.to_path_buf()
     } else {
@@ -385,8 +432,19 @@ pub fn get_configuration_from(config_path: Option<&Path>) -> Result<Settings, co
         default_path
     };
 
-    let settings =
-        config::Config::builder().add_source(config::File::from(path).required(true)).build()?;
+    let mut env = config::Environment::with_prefix("GULFI")
+        .prefix_separator("_")
+        .separator("__")
+        .try_parsing(true)
+        .ignore_empty(false);
+    if let Some(map) = env_override {
+        env = env.source(Some(map));
+    }
+
+    let settings = config::Config::builder()
+        .add_source(config::File::from(path).required(true))
+        .add_source(env)
+        .build()?;
 
     settings.try_deserialize()
 }
@@ -480,6 +538,67 @@ mod tests {
 
         let missing = dir.join("does-not-exist.yml");
         assert!(get_configuration_from(Some(&missing)).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn env_overrides_take_precedence_over_yaml_file() {
+        let dir = unique_temp_dir("cfg_env_override");
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let cfg_path = dir.join("config.yml");
+        ensure_default_config_file(&cfg_path).expect("write default config");
+
+        let env = HashMap::from([
+            ("GULFI_APP_SETTINGS__HOST".to_owned(), "0.0.0.0".to_owned()),
+            ("GULFI_APP_SETTINGS__PORT".to_owned(), "443".to_owned()),
+            ("GULFI_APP_SETTINGS__LOG_FILE".to_owned(), String::new()),
+            ("GULFI_APP_SETTINGS__LOG_FORMAT".to_owned(), "json".to_owned()),
+            ("GULFI_DB_SETTINGS__PATH".to_owned(), "/var/lib/gulfi/gulfi.db".to_owned()),
+            ("GULFI_EMBEDDING_PROVIDER__AUTH_TOKEN".to_owned(), "sk-env-secret".to_owned()),
+            ("GULFI_AUTH_SETTINGS__PASSWORD".to_owned(), "admin-env-pass".to_owned()),
+            ("GULFI_AUTH_SETTINGS__ALLOW_UNAUTHENTICATED_REMOTE".to_owned(), "true".to_owned()),
+            ("GULFI_TLS_SETTINGS__CERT_PATH".to_owned(), "/etc/gulfi/fullchain.pem".to_owned()),
+            ("GULFI_TLS_SETTINGS__KEY_PATH".to_owned(), "/etc/gulfi/privkey.pem".to_owned()),
+            ("GULFI_TLS_SETTINGS__REDIRECT_HTTP_PORT".to_owned(), "80".to_owned()),
+        ]);
+
+        let loaded = get_configuration_from_with_env(Some(&cfg_path), Some(env))
+            .expect("load config with env overrides");
+        assert_eq!(loaded.app_settings.host, IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        assert_eq!(loaded.app_settings.port, 443);
+        assert_eq!(loaded.app_settings.log_file, None);
+        assert_eq!(loaded.app_settings.log_format, LogFormat::Json);
+        assert_eq!(loaded.db_settings.path, PathBuf::from("/var/lib/gulfi/gulfi.db"));
+        assert_eq!(
+            loaded.embedding_provider.auth_token.as_ref().map(ExposeSecret::expose_secret),
+            Some("sk-env-secret")
+        );
+        assert_eq!(
+            loaded.auth_settings.password.as_ref().map(ExposeSecret::expose_secret),
+            Some("admin-env-pass")
+        );
+        assert!(loaded.auth_settings.allow_unauthenticated_remote);
+        assert_eq!(loaded.tls_settings.cert_path, Some(PathBuf::from("/etc/gulfi/fullchain.pem")));
+        assert_eq!(loaded.tls_settings.key_path, Some(PathBuf::from("/etc/gulfi/privkey.pem")));
+        assert_eq!(loaded.tls_settings.redirect_http_port, Some(80));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn render_config_yaml_roundtrips_disabled_log_file_and_json_format() {
+        let dir = unique_temp_dir("cfg_roundtrip_journald");
+        let cfg_path = dir.join("config.yml");
+        let mut settings = Settings::default();
+        settings.app_settings.log_file = None;
+        settings.app_settings.log_format = LogFormat::Json;
+
+        write_config_file(&cfg_path, &settings).expect("write yaml");
+        let loaded = get_configuration_from_with_env(Some(&cfg_path), Some(HashMap::new()))
+            .expect("reload yaml");
+        assert_eq!(loaded.app_settings.log_file, None);
+        assert_eq!(loaded.app_settings.log_format, LogFormat::Json);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

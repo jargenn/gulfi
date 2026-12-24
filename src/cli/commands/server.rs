@@ -1,7 +1,7 @@
 use crate::server::{
-    configuration::Settings,
+    configuration::{LogFormat, Settings},
     startup::run_server_with_hook,
-    telemetry::{get_subscriber, init_subscriber},
+    telemetry::{get_subscriber, init_subscriber, stdout_supports_ansi},
 };
 use std::{net::IpAddr, path::PathBuf, time::Instant};
 
@@ -15,6 +15,8 @@ pub struct ServerOverrides {
     db_path: Option<PathBuf>,
     log_level: Option<String>,
     open_browser: bool,
+    no_log_file: bool,
+    log_format: Option<LogFormat>,
 }
 
 impl ServerOverrides {
@@ -24,8 +26,10 @@ impl ServerOverrides {
         db_path: Option<PathBuf>,
         log_level: Option<String>,
         open_browser: bool,
+        no_log_file: bool,
+        log_format: Option<LogFormat>,
     ) -> Self {
-        Self { interface, port, db_path, log_level, open_browser }
+        Self { interface, port, db_path, log_level, open_browser, no_log_file, log_format }
     }
 
     pub fn apply_to_config(self, config: &mut Settings) {
@@ -44,6 +48,12 @@ impl ServerOverrides {
         if self.open_browser {
             config.app_settings.open_browser = true;
         }
+        if self.no_log_file {
+            config.app_settings.log_file = None;
+        }
+        if let Some(log_format) = self.log_format {
+            config.app_settings.log_format = log_format;
+        }
     }
 }
 
@@ -58,9 +68,13 @@ pub fn start_server(
 
     print_startup_info(Some(&configuration.db_settings.path));
 
+    let ansi =
+        configuration.app_settings.log_format == LogFormat::Compact && stdout_supports_ansi();
     let subscriber = get_subscriber(
         &configuration.app_settings.log_level,
-        Some(&configuration.app_settings.log_file),
+        configuration.app_settings.log_file.as_deref(),
+        configuration.app_settings.log_format,
+        ansi,
     );
     init_subscriber(subscriber);
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;

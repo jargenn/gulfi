@@ -104,7 +104,12 @@ impl RuntimeConfig {
                 host: settings.app_settings.host.to_string(),
                 port: bound_port,
                 log_level: settings.app_settings.log_level.clone(),
-                log_file: settings.app_settings.log_file.display().to_string(),
+                log_file: settings
+                    .app_settings
+                    .log_file
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
                 open_browser: settings.app_settings.open_browser,
             },
             database: DatabaseConfigView { path: settings.db_settings.path.display().to_string() },
@@ -220,7 +225,7 @@ fn validate_and_build_settings(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map_or_else(|| current.app_settings.log_file.clone(), PathBuf::from);
+        .map(PathBuf::from);
 
     let db_path = req.database.path.trim();
     if db_path.is_empty() {
@@ -278,6 +283,7 @@ fn validate_and_build_settings(
             host,
             log_level,
             log_file,
+            log_format: current.app_settings.log_format,
             open_browser: req.application.open_browser,
         },
         embedding_provider: EmbeddingProviderSettings {
@@ -301,6 +307,7 @@ fn needs_restart(prev: &Settings, next: &Settings) -> bool {
         || prev.app_settings.port != next.app_settings.port
         || prev.app_settings.log_level != next.app_settings.log_level
         || prev.app_settings.log_file != next.app_settings.log_file
+        || prev.app_settings.log_format != next.app_settings.log_format
         || prev.db_settings.path != next.db_settings.path
 }
 

@@ -114,7 +114,7 @@ export function draftFromConfig(config: RuntimeConfig): ConfigDraft {
     host: config.application.host,
     port: String(config.application.port),
     log_level: config.application.log_level,
-    log_file: config.application.log_file ?? "./gulfi.log",
+    log_file: config.application.log_file ?? "",
     open_browser: config.application.open_browser,
     db_path: config.database.path,
     endpoint_url: config.embedding_provider.endpoint_url,

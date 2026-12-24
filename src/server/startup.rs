@@ -36,7 +36,7 @@ use tokio::{net::TcpListener, signal, sync::Semaphore};
 use tower_request_id::RequestIdLayer;
 use tracing::{Instrument, Level, Span, error, info, info_span, instrument};
 
-use crate::server::configuration::Settings;
+use crate::server::configuration::{LogFormat, Settings};
 use crate::server::formatter::ColoredOnResponse;
 use crate::server::hardening::{
     DEFAULT_HTTP1_HEADER_READ_TIMEOUT, DEFAULT_MAX_CONCURRENT_INGESTS,
@@ -51,6 +51,7 @@ use crate::server::routes::{
     require_auth, reset_runtime_config, runtime_config, search, serve_assets,
     update_runtime_config,
 };
+use crate::server::telemetry::stdout_supports_ansi;
 use crate::types::SearchStrategy;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -442,6 +443,10 @@ const MAX_INGEST_BODY_BYTES: usize = 100 * 1024 * 1024;
 
 pub fn build_router(state: ServerState) -> Result<Router> {
     let tls_enabled = state.tls_enabled;
+    let ansi_logs = state
+        .settings
+        .read()
+        .is_ok_and(|s| s.app_settings.log_format == LogFormat::Compact && stdout_supports_ansi());
     let api_limiter = IpRateLimiter::api();
     let request_timeout =
         TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, DEFAULT_REQUEST_TIMEOUT);
@@ -517,15 +522,23 @@ pub fn build_router(state: ServerState) -> Result<Router> {
                 .layer(middleware::from_fn_with_state(tls_enabled, security_headers_middleware))
                 .layer(
                     TraceLayer::new_for_http()
-                        .make_span_with(|request: &Request<Body>| {
+                        .make_span_with(move |request: &Request<Body>| {
+                            let method = if ansi_logs {
+                                format!("{}", request.method().blue().bold())
+                            } else {
+                                request.method().to_string()
+                            };
                             info_span!(
                                 "web_client",
-                                method = %request.method().blue().bold(),
+                                method = %method,
                                 uri = %request.uri().path(),
                             )
                         })
                         .on_response(
-                            ColoredOnResponse::new().include_headers(true).level(Level::INFO),
+                            ColoredOnResponse::new()
+                                .include_headers(true)
+                                .with_ansi(ansi_logs)
+                                .level(Level::INFO),
                         ),
                 )
                 .layer(RequestIdLayer),
@@ -552,12 +565,18 @@ where
             let name = configuration.app_settings.name;
             let version = env!("CARGO_PKG_VERSION");
 
+            let log_file_display = configuration
+                .app_settings
+                .log_file
+                .as_ref()
+                .map_or_else(|| "disabled".to_owned(), |p| p.display().to_string());
+
             info!(
                 app = %name,
                 version = %version,
                 ready_ms = start.elapsed().as_millis(),
                 url = %url,
-                log_file = %configuration.app_settings.log_file.display(),
+                log_file = %log_file_display,
                 "Server ready"
             );
 

@@ -4,10 +4,13 @@ use color_eyre::owo_colors::OwoColorize;
 use tower_http::trace::OnResponse;
 use tracing::Level;
 
+use crate::server::telemetry::stdout_supports_ansi;
+
 #[derive(Clone)]
 pub struct ColoredOnResponse {
     level: Level,
     include_headers: bool,
+    ansi: bool,
 }
 
 impl Default for ColoredOnResponse {
@@ -18,7 +21,7 @@ impl Default for ColoredOnResponse {
 
 impl ColoredOnResponse {
     pub fn new() -> Self {
-        Self { level: Level::INFO, include_headers: false }
+        Self { level: Level::INFO, include_headers: false, ansi: stdout_supports_ansi() }
     }
 
     pub fn level(mut self, level: Level) -> Self {
@@ -29,6 +32,30 @@ impl ColoredOnResponse {
     pub fn include_headers(mut self, include: bool) -> Self {
         self.include_headers = include;
         self
+    }
+
+    pub fn with_ansi(mut self, ansi: bool) -> Self {
+        self.ansi = ansi;
+        self
+    }
+
+    fn format_status(&self, status: http::StatusCode) -> String {
+        if !self.ansi {
+            return status.to_string();
+        }
+        if status.is_success() {
+            format!("{}", status.bright_green().bold())
+        } else if status.is_client_error() {
+            format!("{}", status.bright_yellow().bold())
+        } else if status.is_server_error() {
+            format!("{}", status.bright_red().bold())
+        } else {
+            format!("{}", status.bright_cyan().bold())
+        }
+    }
+
+    fn format_latency(&self, latency: &Latency) -> String {
+        if self.ansi { format!("{}", latency.bright_blue().bold()) } else { latency.to_string() }
     }
 }
 
@@ -114,28 +141,30 @@ macro_rules! event_dynamic_lvl {
 impl<B> OnResponse<B> for ColoredOnResponse {
     fn on_response(self, response: &http::Response<B>, latency: Duration, _: &tracing::Span) {
         let latency = Latency::new(latency);
-
-        // let response_headers = self
-        //     .include_headers
-        //     .then(|| tracing::field::debug(response.headers()));
-
-        let status = response.status();
-        let colored_status = if status.is_success() {
-            format!("{}", status.bright_green().bold())
-        } else if status.is_client_error() {
-            format!("{}", status.bright_yellow().bold())
-        } else if status.is_server_error() {
-            format!("{}", status.bright_red().bold())
-        } else {
-            format!("{}", status.bright_cyan().bold())
-        };
+        let status = self.format_status(response.status());
+        let latency_str = self.format_latency(&latency);
 
         event_dynamic_lvl!(
             self.level,
-            status = %colored_status,
-            latency = %format!("{}", latency.bright_blue().bold()),
-            // response_headers
-            // "request procesado"
+            status = %status,
+            latency = %latency_str,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_ansi_response_formatting_contains_no_escape_codes() {
+        let formatter = ColoredOnResponse::new().with_ansi(false);
+        let status = formatter.format_status(http::StatusCode::OK);
+        let latency = formatter.format_latency(&Latency::new(Duration::from_micros(500)));
+
+        assert_eq!(status, "200 OK");
+        assert_eq!(latency, "500.000 μs");
+        assert!(!status.contains('\x1b'));
+        assert!(!latency.contains('\x1b'));
     }
 }

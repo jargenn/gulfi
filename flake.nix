@@ -63,6 +63,7 @@
             commonArgs
             // {
               inherit cargoArtifacts;
+              meta.mainProgram = "gulfi";
             }
           );
 
@@ -82,6 +83,7 @@
               staticArgs
               // {
                 cargoArtifacts = staticArtifacts;
+                meta.mainProgram = "gulfi";
               }
             );
         in
@@ -171,5 +173,12 @@
             '';
           };
         };
+
+      flake = {
+        nixosModules = rec {
+          gulfi = import ./nix/module.nix inputs.self;
+          default = gulfi;
+        };
+      };
     };
 }

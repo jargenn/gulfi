@@ -8,7 +8,7 @@ mod info;
 pub use info::*;
 
 use crate::ingest::IngestStrategy;
-use crate::server::configuration::Settings;
+use crate::server::configuration::{LogFormat, Settings};
 use clap::{Parser, Subcommand, ValueEnum, crate_version};
 use eyre::Result;
 use std::{net::IpAddr, path::PathBuf};
@@ -57,6 +57,14 @@ pub enum Command {
         /// Opens the web interface in the default browser.
         #[arg(long, default_value = "false")]
         open: bool,
+
+        /// Disable writing logs to a file (useful under systemd/journald).
+        #[arg(long, default_value = "false")]
+        no_log_file: bool,
+
+        /// Console log format (`compact` or `json`).
+        #[arg(long, value_enum)]
+        log_format: Option<LogFormat>,
     },
     /// Dynamically ingests a CSV/JSON file or directory into SQLite.
     Ingest {

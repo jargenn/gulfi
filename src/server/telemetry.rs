@@ -1,5 +1,5 @@
 use std::fs::OpenOptions;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -7,6 +7,22 @@ use tracing::Subscriber;
 use tracing_error::ErrorLayer;
 use tracing_log::LogTracer;
 use tracing_subscriber::{EnvFilter, Layer, Registry, fmt::format::FmtSpan, layer::SubscriberExt};
+
+use crate::server::configuration::LogFormat;
+
+/// Returns `true` when `stdout` is an interactive terminal and `NO_COLOR` is not set.
+#[must_use]
+pub fn stdout_supports_ansi() -> bool {
+    if !std::io::stdout().is_terminal() {
+        return false;
+    }
+    if let Ok(val) = std::env::var("NO_COLOR")
+        && !val.trim().is_empty()
+    {
+        return false;
+    }
+    true
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum AnsiState {
@@ -78,21 +94,36 @@ impl<W: Write> Write for StripAnsiWriter<W> {
     }
 }
 
-pub fn get_subscriber(env_filter: &str, log_file: Option<&Path>) -> impl Subscriber + Send + Sync {
+pub fn get_subscriber(
+    env_filter: &str,
+    log_file: Option<&Path>,
+    log_format: LogFormat,
+    ansi: bool,
+) -> impl Subscriber + Send + Sync {
     let console_filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(env_filter));
     let file_filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(env_filter));
 
-    let console_layer = tracing_subscriber::fmt::layer()
-        .compact()
-        .with_ansi(true)
-        .with_target(false)
-        .with_span_events(FmtSpan::NONE)
-        .with_line_number(false)
-        .with_file(false)
-        .without_time()
-        .with_filter(console_filter);
+    let console_layer = match log_format {
+        LogFormat::Json => tracing_subscriber::fmt::layer()
+            .json()
+            .with_ansi(false)
+            .with_current_span(true)
+            .with_span_list(false)
+            .with_filter(console_filter)
+            .boxed(),
+        LogFormat::Compact => tracing_subscriber::fmt::layer()
+            .compact()
+            .with_ansi(ansi)
+            .with_target(false)
+            .with_span_events(FmtSpan::NONE)
+            .with_line_number(false)
+            .with_file(false)
+            .without_time()
+            .with_filter(console_filter)
+            .boxed(),
+    };
 
     let file_layer = log_file.and_then(|path| {
         if let Some(parent) = path.parent()
@@ -149,5 +180,11 @@ mod tests {
         }
         assert_eq!(String::from_utf8(out)?, "status=200 OK");
         Ok(())
+    }
+
+    #[test]
+    fn builds_subscribers_for_compact_and_json_without_log_file() {
+        let _compact = get_subscriber("info", None, LogFormat::Compact, false);
+        let _json = get_subscriber("info", None, LogFormat::Json, false);
     }
 }
