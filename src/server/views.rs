@@ -25,7 +25,7 @@ pub fn format_display_timestamp(dt: PrimitiveDateTime) -> String {
     dt.format(DISPLAY_TS_FORMAT).unwrap_or_default()
 }
 
-#[derive(Serialize, Debug, Clone)]
+#[derive(Serialize, Debug, Clone, utoipa::ToSchema)]
 pub struct HistorialParams {
     filters: Option<String>,
     strategy: SearchStrategy,
@@ -56,7 +56,7 @@ impl HistorialParams {
     }
 }
 
-#[derive(Serialize, Debug, Clone)]
+#[derive(Serialize, Debug, Clone, utoipa::ToSchema)]
 pub struct HistorialFullView {
     id: u64,
     query: String,
@@ -72,7 +72,7 @@ impl HistorialFullView {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, utoipa::ToSchema)]
 pub struct HistorialView {
     pub id: u64,
     pub query: String,

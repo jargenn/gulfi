@@ -143,6 +143,7 @@ impl ServerState {
 
     /// Runs a blocking SQLite read-only operation against the WAL read pool (falling back to the
     /// primary connection for in-memory databases or tests without a read pool).
+    // gulfi[impl deploy.storage.read-pool-and-health]
     pub async fn with_read_db<F, T>(&self, f: F) -> Result<T, HttpError>
     where
         F: FnOnce(&Connection) -> Result<T, HttpError> + Send + 'static,
@@ -260,6 +261,7 @@ pub struct Application {
     server: ServerMode,
 }
 
+// gulfi[impl deploy.tls.validation-and-redirect]
 pub fn build_https_redirect_uri(host_header: &str, uri: &Uri, https_port: u16) -> String {
     let bare_host = if host_header.starts_with('[') {
         host_header.split(']').next().map_or(host_header, |h| &host_header[..=h.len()])
@@ -302,6 +304,9 @@ impl Application {
     /// # Errors
     /// Fails if configuration is invalid, TLS files cannot be loaded, or the configured address
     /// cannot be bound.
+    // gulfi[impl deploy.auth.non-loopback-guard]
+    // gulfi[impl deploy.tls.validation-and-redirect]
+    // gulfi[impl deploy.net.fail-fast-bind]
     pub async fn build(configuration: &Settings, config_path: PathBuf) -> Result<Self> {
         let host = configuration.app_settings.host;
         if !host.is_loopback()

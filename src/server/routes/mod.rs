@@ -1,26 +1,26 @@
 mod assets;
 pub use assets::*;
 
-mod favorites;
+pub(crate) mod favorites;
 pub use favorites::*;
 
-mod auth;
+pub(crate) mod auth;
 pub use auth::*;
 
-mod health_check;
+pub(crate) mod health_check;
 pub use health_check::*;
 
-mod history;
+pub(crate) mod history;
 pub use history::*;
 
 pub(crate) mod search;
 pub use search::*;
 
-mod documents;
+pub(crate) mod documents;
 pub use documents::*;
 
-mod ingest;
+pub(crate) mod ingest;
 pub use ingest::*;
 
-mod config;
+pub(crate) mod config;
 pub use config::*;

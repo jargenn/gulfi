@@ -7,7 +7,7 @@ use crate::ingest::sqlite::validate_sql_identifier;
 
 pub const DEFAULT_EMBEDDING_MODEL: &str = "text-embedding-3-small";
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct DocumentSummary {
     #[serde(flatten)]
     pub document: Document,

@@ -11,7 +11,7 @@ const MAX_SAMPLE_VALUES: usize = 3;
 const MAX_SAMPLE_CHARS: usize = 80;
 
 /// Inferred logical type for a discovered column (used for preview hints and embed heuristics).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ColumnType {
     Integer,
@@ -23,7 +23,7 @@ pub enum ColumnType {
 }
 
 /// Statistics and heuristics for a single discovered column.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ColumnProfile {
     /// Original header or flattened JSON key in the source file(s).
     pub raw_name: String,
@@ -42,7 +42,7 @@ pub struct ColumnProfile {
 }
 
 /// Result of profiling one or more ingestion inputs.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SchemaProfile {
     pub sampled_rows: usize,
     pub columns: Vec<ColumnProfile>,

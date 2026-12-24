@@ -16,7 +16,7 @@ use crate::server::{
     startup::ServerState,
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct RuntimeInfoView {
     pub version: String,
     pub sqlite_version: String,
@@ -24,7 +24,7 @@ pub struct RuntimeInfoView {
     pub config_path: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct ApplicationConfigView {
     pub name: String,
     pub host: String,
@@ -34,12 +34,12 @@ pub struct ApplicationConfigView {
     pub open_browser: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct DatabaseConfigView {
     pub path: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct EmbeddingProviderConfigView {
     pub endpoint_url: String,
     pub model: String,
@@ -51,7 +51,7 @@ pub struct EmbeddingProviderConfigView {
     pub base_delay_secs: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct AuthConfigView {
     pub enabled: bool,
     pub password_configured: bool,
@@ -59,13 +59,13 @@ pub struct AuthConfigView {
     pub session_ttl_hours: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default, utoipa::ToSchema)]
 pub struct TlsConfigView {
     pub enabled: bool,
     pub redirect_http_port: Option<u16>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct RuntimeConfig {
     pub runtime: RuntimeInfoView,
     pub application: ApplicationConfigView,
@@ -152,7 +152,7 @@ impl Default for RuntimeConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 pub struct UpdateApplicationConfig {
     pub name: String,
     pub host: String,
@@ -162,12 +162,12 @@ pub struct UpdateApplicationConfig {
     pub open_browser: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 pub struct UpdateDatabaseConfig {
     pub path: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 pub struct UpdateEmbeddingProviderConfig {
     pub endpoint_url: String,
     pub model: String,
@@ -181,14 +181,14 @@ pub struct UpdateEmbeddingProviderConfig {
     pub base_delay_secs: u64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 pub struct UpdateConfigRequest {
     pub application: UpdateApplicationConfig,
     pub database: UpdateDatabaseConfig,
     pub embedding_provider: UpdateEmbeddingProviderConfig,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct UpdateConfigResponse {
     pub config: RuntimeConfig,
     pub restart_required: bool,
@@ -360,6 +360,16 @@ fn apply_settings_to_state(
 /// `GET /api/config`
 ///
 /// Returns the live configuration Gulfi is running with (secrets redacted).
+#[utoipa::path(
+    get,
+    path = "/api/config",
+    tag = "config",
+    security(("cookie_auth" = []), ("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Live redacted runtime configuration", body = RuntimeConfig),
+        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse)
+    )
+)]
 pub async fn runtime_config(
     State(app): State<ServerState>,
 ) -> Result<Json<RuntimeConfig>, HttpError> {
@@ -374,6 +384,18 @@ pub async fn runtime_config(
 /// `PUT /api/config`
 ///
 /// Validates, persists to the active YAML config file, and updates live runtime state.
+#[utoipa::path(
+    put,
+    path = "/api/config",
+    tag = "config",
+    request_body = UpdateConfigRequest,
+    security(("cookie_auth" = []), ("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Configuration updated", body = UpdateConfigResponse),
+        (status = 400, description = "Invalid configuration payload", body = crate::server::into_http::ApiErrorResponse),
+        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse)
+    )
+)]
 pub async fn update_runtime_config(
     State(app): State<ServerState>,
     Json(payload): Json<UpdateConfigRequest>,
@@ -392,6 +414,16 @@ pub async fn update_runtime_config(
 /// `POST /api/config/reset`
 ///
 /// Resets configuration to [`Settings::default()`], writes it to disk, and updates live state.
+#[utoipa::path(
+    post,
+    path = "/api/config/reset",
+    tag = "config",
+    security(("cookie_auth" = []), ("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Configuration reset to defaults", body = UpdateConfigResponse),
+        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse)
+    )
+)]
 pub async fn reset_runtime_config(
     State(app): State<ServerState>,
 ) -> Result<Json<UpdateConfigResponse>, HttpError> {

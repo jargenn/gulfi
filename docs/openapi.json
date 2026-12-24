@@ -1,0 +1,2167 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Gulfi API",
+    "description": "HTTP API for the Gulfi hybrid search engine (FTS5 + cosine vector RRF).",
+    "contact": {
+      "name": "Lautaro",
+      "email": "acostaquintanalautaro@gmail.com"
+    },
+    "license": {
+      "name": "GPL-3.0-only"
+    },
+    "version": "1.3.0"
+  },
+  "paths": {
+    "/api/auth/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`POST /api/auth/login`",
+        "operationId": "auth_login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated and session cookie issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`POST /api/auth/logout`",
+        "operationId": "auth_logout",
+        "responses": {
+          "204": {
+            "description": "Session invalidated and cookie cleared"
+          }
+        }
+      }
+    },
+    "/api/auth/status": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`GET /api/auth/status`",
+        "operationId": "auth_status",
+        "responses": {
+          "200": {
+            "description": "Current authentication state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/config": {
+      "get": {
+        "tags": [
+          "config"
+        ],
+        "summary": "`GET /api/config`",
+        "description": "Returns the live configuration Gulfi is running with (secrets redacted).",
+        "operationId": "runtime_config",
+        "responses": {
+          "200": {
+            "description": "Live redacted runtime configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeConfig"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie_auth": []
+          },
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "config"
+        ],
+        "summary": "`PUT /api/config`",
+        "description": "Validates, persists to the active YAML config file, and updates live runtime state.",
+        "operationId": "update_runtime_config",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateConfigRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Configuration updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateConfigResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid configuration payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie_auth": []
+          },
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/config/reset": {
+      "post": {
+        "tags": [
+          "config"
+        ],
+        "summary": "`POST /api/config/reset`",
+        "description": "Resets configuration to [`Settings::default()`], writes it to disk, and updates live state.",
+        "operationId": "reset_runtime_config",
+        "responses": {
+          "200": {
+            "description": "Configuration reset to defaults",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateConfigResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie_auth": []
+          },
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/documents": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "operationId": "documents",
+        "responses": {
+          "200": {
+            "description": "List of ingested datasets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DocumentSummary"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie_auth": []
+          },
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/documents/{doc}": {
+      "delete": {
+        "tags": [
+          "documents"
+        ],
+        "operationId": "delete_document",
+        "parameters": [
+          {
+            "name": "doc",
+            "in": "path",
+            "description": "Document name to delete",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Dataset deleted"
+          },
+          "400": {
+            "description": "Dataset not found or invalid name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie_auth": []
+          },
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/health_check": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "operationId": "health_check",
+        "responses": {
+          "204": {
+            "description": "Server and SQLite database are healthy"
+          },
+          "503": {
+            "description": "SQLite database health check failed"
+          }
+        }
+      }
+    },
+    "/api/ingest": {
+      "post": {
+        "tags": [
+          "ingest"
+        ],
+        "summary": "`POST /api/ingest`",
+        "description": "Accepts `multipart/form-data` with:\n- `file`: one or more `.csv` / `.tsv` / `.json` / `.jsonl` / `.ndjson` files\n- `embed_cols`: required column names to embed (comma-separated or repeated)\n- `name`: optional document name override\n- `unique_cols`: optional unique column names (comma-separated or repeated)\n- `force`: optional boolean (`true` / `1`) to drop and recreate existing tables\n- `strategy`: optional indexing strategy (`none` | `fts` | `vector` | `all`, default `fts`)\n- `chunk_size`: optional batch size for embedding requests (default `512`)\n- `concurrency`: optional max concurrent `OpenAI` requests (default `4`)\n- `base_delay_ms`: optional exponential backoff base delay in ms (default `2000`)",
+        "operationId": "ingest_document",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestMultipartForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Dataset ingested",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid multipart input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Ingest concurrency limit reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie_auth": []
+          },
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/ingest/preview": {
+      "post": {
+        "tags": [
+          "ingest"
+        ],
+        "summary": "`POST /api/ingest/preview`",
+        "description": "Accepts `multipart/form-data` with one or more `file` parts (`.csv`, `.tsv`, `.json`,\n`.jsonl`, `.ndjson`) and returns inferred column metadata, sample values, and suggested\n`embed` / `unique` columns without modifying the database.",
+        "operationId": "preview_ingest",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestMultipartForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Inferred schema preview",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid multipart input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie_auth": []
+          },
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/ingest/stream": {
+      "post": {
+        "tags": [
+          "ingest"
+        ],
+        "summary": "`POST /api/ingest/stream`",
+        "description": "Same multipart input as `POST /api/ingest`, but streams newline-delimited JSON\n(`application/x-ndjson`) progress events as files, FTS indexing, and embedding chunks\ncomplete, ending with a `done` (carrying `IngestReport`) or `error` event.",
+        "operationId": "ingest_document_stream",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestMultipartForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Newline-delimited JSON progress stream",
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid multipart input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Ingest concurrency limit reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie_auth": []
+          },
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/search": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "operationId": "search",
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "document",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "strategy",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SearchStrategy"
+            }
+          },
+          {
+            "name": "peso_fts",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number",
+              "format": "float"
+            }
+          },
+          {
+            "name": "peso_semantic",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number",
+              "format": "float"
+            }
+          },
+          {
+            "name": "k",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "filters",
+            "in": "query",
+            "description": "Optional JSON-encoded `Vec<crate::query::Filter>` for structured UI filters.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Optional maximum number of rows for FTS searches (defaults to 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Search results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or filters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie_auth": []
+          },
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/{doc}/favorites": {
+      "get": {
+        "tags": [
+          "favorites"
+        ],
+        "operationId": "favoritos",
+        "parameters": [
+          {
+            "name": "doc",
+            "in": "path",
+            "description": "Document name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved favorites for dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoritesListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Document not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie_auth": []
+          },
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "favorites"
+        ],
+        "operationId": "add_favoritos",
+        "parameters": [
+          {
+            "name": "doc",
+            "in": "path",
+            "description": "Document name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavParams"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Favorite saved",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Document not found or invalid query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie_auth": []
+          },
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "favorites"
+        ],
+        "operationId": "delete_favoritos",
+        "parameters": [
+          {
+            "name": "doc",
+            "in": "path",
+            "description": "Document name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nombre",
+            "in": "query",
+            "description": "Favorite name to delete",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Favorite deleted"
+          },
+          "400": {
+            "description": "Document not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie_auth": []
+          },
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/{doc}/history": {
+      "get": {
+        "tags": [
+          "history"
+        ],
+        "operationId": "historial_summary",
+        "parameters": [
+          {
+            "name": "doc",
+            "in": "path",
+            "description": "Document name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Search history summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HistorialView"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Document not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie_auth": []
+          },
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "history"
+        ],
+        "operationId": "delete_historial",
+        "parameters": [
+          {
+            "name": "doc",
+            "in": "path",
+            "description": "Document name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "description": "History entry ID to delete",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "description": "Query string to delete (used when id is omitted)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "History entry deleted"
+          },
+          "400": {
+            "description": "Document not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie_auth": []
+          },
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/{doc}/history-full": {
+      "get": {
+        "tags": [
+          "history"
+        ],
+        "operationId": "historial_detailed",
+        "parameters": [
+          {
+            "name": "doc",
+            "in": "path",
+            "description": "Document name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detailed search history",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HistorialFullView"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Document not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie_auth": []
+          },
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApiErrorResponse": {
+        "type": "object",
+        "description": "Standard JSON error payload returned by Gulfi HTTP endpoints.",
+        "required": [
+          "code",
+          "err"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "err": {
+            "type": "string"
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "msg": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ApplicationConfigView": {
+        "type": "object",
+        "required": [
+          "name",
+          "host",
+          "port",
+          "log_level",
+          "log_file",
+          "open_browser"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "log_level": {
+            "type": "string"
+          },
+          "log_file": {
+            "type": "string"
+          },
+          "open_browser": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AuthConfigView": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "password_configured",
+          "api_token_configured",
+          "session_ttl_hours"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "password_configured": {
+            "type": "boolean"
+          },
+          "api_token_configured": {
+            "type": "boolean"
+          },
+          "session_ttl_hours": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "AuthStatusResponse": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "authenticated"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "authenticated": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Busquedas": {
+        "type": "object",
+        "required": [
+          "query",
+          "strategy"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string"
+          },
+          "peso_fts": {
+            "type": "number",
+            "format": "float"
+          },
+          "peso_semantic": {
+            "type": "number",
+            "format": "float"
+          },
+          "neighbors": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "ColumnProfile": {
+        "type": "object",
+        "description": "Statistics and heuristics for a single discovered column.",
+        "required": [
+          "raw_name",
+          "name",
+          "col_type",
+          "non_null_count",
+          "distinct_count",
+          "avg_chars",
+          "avg_words",
+          "samples",
+          "suggested_embed",
+          "suggested_unique"
+        ],
+        "properties": {
+          "raw_name": {
+            "type": "string",
+            "description": "Original header or flattened JSON key in the source file(s)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Sanitized, deduplicated SQL-safe column identifier."
+          },
+          "col_type": {
+            "$ref": "#/components/schemas/ColumnType"
+          },
+          "non_null_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "distinct_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "avg_chars": {
+            "type": "number",
+            "format": "float"
+          },
+          "avg_words": {
+            "type": "number",
+            "format": "float"
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "suggested_embed": {
+            "type": "boolean",
+            "description": "Heuristic recommendation: `true` for prose-like text columns suitable for embedding."
+          },
+          "suggested_unique": {
+            "type": "boolean",
+            "description": "Heuristic recommendation: `true` for short, 100%-unique identifier columns."
+          }
+        }
+      },
+      "ColumnType": {
+        "type": "string",
+        "description": "Inferred logical type for a discovered column (used for preview hints and embed heuristics).",
+        "enum": [
+          "integer",
+          "real",
+          "boolean",
+          "date",
+          "text"
+        ]
+      },
+      "DatabaseConfigView": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "Document": {
+        "type": "object",
+        "required": [
+          "name",
+          "fields"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Field"
+            }
+          }
+        }
+      },
+      "DocumentSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Document"
+          },
+          {
+            "type": "object",
+            "required": [
+              "row_count",
+              "fts_count",
+              "vec_count",
+              "size_bytes",
+              "embedding_model",
+              "updated_at"
+            ],
+            "properties": {
+              "row_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "fts_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "vec_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "size_bytes": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "embedding_model": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "EmbeddingProviderConfigView": {
+        "type": "object",
+        "required": [
+          "endpoint_url",
+          "model",
+          "auth_configured",
+          "dimensions",
+          "encoding_format",
+          "chunk_size",
+          "concurrency",
+          "base_delay_secs"
+        ],
+        "properties": {
+          "endpoint_url": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "auth_configured": {
+            "type": "boolean"
+          },
+          "dimensions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "encoding_format": {
+            "type": "string"
+          },
+          "chunk_size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "concurrency": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "base_delay_secs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "FavParams": {
+        "type": "object",
+        "required": [
+          "nombre",
+          "data",
+          "busquedas"
+        ],
+        "properties": {
+          "nombre": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "busquedas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Busquedas"
+            }
+          }
+        }
+      },
+      "FavoriteSearchDetail": {
+        "type": "object",
+        "required": [
+          "query",
+          "strategy"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "filters": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "strategy": {
+            "type": "string"
+          },
+          "peso_fts": {
+            "type": "number",
+            "format": "float"
+          },
+          "peso_semantic": {
+            "type": "number",
+            "format": "float"
+          },
+          "neighbors": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "FavoritesListResponse": {
+        "type": "object",
+        "required": [
+          "favoritos"
+        ],
+        "properties": {
+          "favoritos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Resultados"
+            }
+          }
+        }
+      },
+      "Field": {
+        "type": "object",
+        "required": [
+          "name",
+          "vec_input",
+          "unique"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "raw_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "vec_input": {
+            "type": "boolean"
+          },
+          "unique": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FileSchemaPreview": {
+        "type": "object",
+        "required": [
+          "filename",
+          "filetype",
+          "sampled_rows",
+          "columns"
+        ],
+        "properties": {
+          "filename": {
+            "type": "string"
+          },
+          "filetype": {
+            "$ref": "#/components/schemas/Filetype"
+          },
+          "sampled_rows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ColumnProfile"
+            }
+          }
+        }
+      },
+      "Filetype": {
+        "type": "string",
+        "enum": [
+          "csv",
+          "json",
+          "jsonl"
+        ]
+      },
+      "HistorialFullView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/HistorialParams"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "query",
+              "doc"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "query": {
+                "type": "string"
+              },
+              "doc": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "HistorialParams": {
+        "type": "object",
+        "required": [
+          "strategy",
+          "peso_fts",
+          "peso_semantic",
+          "neighbors",
+          "fecha"
+        ],
+        "properties": {
+          "filters": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/SearchStrategy"
+          },
+          "peso_fts": {
+            "type": "number",
+            "format": "float"
+          },
+          "peso_semantic": {
+            "type": "number",
+            "format": "float"
+          },
+          "neighbors": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "fecha": {
+            "type": "string"
+          }
+        }
+      },
+      "HistorialView": {
+        "type": "object",
+        "required": [
+          "id",
+          "query"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "query": {
+            "type": "string"
+          }
+        }
+      },
+      "IngestMultipartForm": {
+        "type": "object",
+        "description": "Multipart form payload accepted by `/api/ingest`, `/api/ingest/stream`, and `/api/ingest/preview`.",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "binary"
+            },
+            "description": "One or more `.csv`, `.tsv`, `.json`, `.jsonl`, or `.ndjson` files."
+          },
+          "embed_cols": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Required for `/api/ingest` and `/api/ingest/stream`: comma-separated or repeated column names to embed."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional dataset name override."
+          },
+          "unique_cols": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional comma-separated or repeated UNIQUE column names."
+          },
+          "force": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Drop and recreate existing tables before ingesting (`true` / `1`)."
+          },
+          "strategy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Indexing strategy: `none`, `fts` (default), `vector`, or `all`."
+          },
+          "chunk_size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Embedding batch size (default `512`).",
+            "minimum": 0
+          },
+          "concurrency": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Maximum concurrent embedding requests (default `4`).",
+            "minimum": 0
+          },
+          "base_delay_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Exponential backoff base delay in milliseconds (default `2000`).",
+            "minimum": 0
+          }
+        }
+      },
+      "IngestPreview": {
+        "type": "object",
+        "required": [
+          "suggested_name",
+          "files",
+          "profile",
+          "file_profiles",
+          "schemas_differ"
+        ],
+        "properties": {
+          "suggested_name": {
+            "type": "string"
+          },
+          "files": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "profile": {
+            "$ref": "#/components/schemas/SchemaProfile"
+          },
+          "file_profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileSchemaPreview"
+            }
+          },
+          "schemas_differ": {
+            "type": "boolean"
+          }
+        }
+      },
+      "IngestReport": {
+        "type": "object",
+        "required": [
+          "document",
+          "files_processed",
+          "rows_inserted",
+          "elapsed_ms"
+        ],
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/Document"
+          },
+          "files_processed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rows_inserted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fts_synced": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "vec_stats": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SyncStatistics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string"
+          }
+        }
+      },
+      "Resultados": {
+        "type": "object",
+        "required": [
+          "id",
+          "nombre",
+          "data",
+          "busquedas",
+          "detalles",
+          "fecha"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "data": {
+            "type": "string"
+          },
+          "busquedas": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "detalles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteSearchDetail"
+            }
+          },
+          "fecha": {
+            "type": "string"
+          }
+        }
+      },
+      "RuntimeConfig": {
+        "type": "object",
+        "required": [
+          "runtime",
+          "application",
+          "database",
+          "embedding_provider"
+        ],
+        "properties": {
+          "runtime": {
+            "$ref": "#/components/schemas/RuntimeInfoView"
+          },
+          "application": {
+            "$ref": "#/components/schemas/ApplicationConfigView"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseConfigView"
+          },
+          "embedding_provider": {
+            "$ref": "#/components/schemas/EmbeddingProviderConfigView"
+          },
+          "auth": {
+            "$ref": "#/components/schemas/AuthConfigView"
+          },
+          "tls": {
+            "$ref": "#/components/schemas/TlsConfigView"
+          }
+        }
+      },
+      "RuntimeInfoView": {
+        "type": "object",
+        "required": [
+          "version",
+          "sqlite_version",
+          "vector_engine",
+          "config_path"
+        ],
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "sqlite_version": {
+            "type": "string"
+          },
+          "vector_engine": {
+            "type": "string"
+          },
+          "config_path": {
+            "type": "string"
+          }
+        }
+      },
+      "SchemaProfile": {
+        "type": "object",
+        "description": "Result of profiling one or more ingestion inputs.",
+        "required": [
+          "sampled_rows",
+          "columns"
+        ],
+        "properties": {
+          "sampled_rows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ColumnProfile"
+            }
+          }
+        }
+      },
+      "SearchResult": {
+        "type": "object",
+        "required": [
+          "columns",
+          "rows"
+        ],
+        "properties": {
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "SearchStrategy": {
+        "type": "string",
+        "enum": [
+          "Fts",
+          "ReciprocalRankFusion"
+        ]
+      },
+      "SyncStatistics": {
+        "type": "object",
+        "required": [
+          "total_inserted",
+          "average",
+          "time_elapsed"
+        ],
+        "properties": {
+          "total_inserted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "average": {
+            "type": "number",
+            "format": "float"
+          },
+          "time_elapsed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed_chunks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TlsConfigView": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "redirect_http_port": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "UpdateApplicationConfig": {
+        "type": "object",
+        "required": [
+          "name",
+          "host",
+          "port",
+          "log_level",
+          "open_browser"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "log_level": {
+            "type": "string"
+          },
+          "log_file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open_browser": {
+            "type": "boolean"
+          }
+        }
+      },
+      "UpdateConfigRequest": {
+        "type": "object",
+        "required": [
+          "application",
+          "database",
+          "embedding_provider"
+        ],
+        "properties": {
+          "application": {
+            "$ref": "#/components/schemas/UpdateApplicationConfig"
+          },
+          "database": {
+            "$ref": "#/components/schemas/UpdateDatabaseConfig"
+          },
+          "embedding_provider": {
+            "$ref": "#/components/schemas/UpdateEmbeddingProviderConfig"
+          }
+        }
+      },
+      "UpdateConfigResponse": {
+        "type": "object",
+        "required": [
+          "config",
+          "restart_required"
+        ],
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/RuntimeConfig"
+          },
+          "restart_required": {
+            "type": "boolean"
+          }
+        }
+      },
+      "UpdateDatabaseConfig": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateEmbeddingProviderConfig": {
+        "type": "object",
+        "required": [
+          "endpoint_url",
+          "model",
+          "chunk_size",
+          "concurrency",
+          "base_delay_secs"
+        ],
+        "properties": {
+          "endpoint_url": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "auth_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clear_auth_token": {
+            "type": "boolean"
+          },
+          "dimensions": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "encoding_format": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "chunk_size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "concurrency": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "base_delay_secs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearer_auth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Static API token configured in auth_settings.api_token"
+      },
+      "cookie_auth": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "gulfi_session"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "health",
+      "description": "Liveness and readiness probes"
+    },
+    {
+      "name": "auth",
+      "description": "Single-admin session and token authentication"
+    },
+    {
+      "name": "search",
+      "description": "Full-text and hybrid RRF search"
+    },
+    {
+      "name": "documents",
+      "description": "Dataset catalog inspection and deletion"
+    },
+    {
+      "name": "ingest",
+      "description": "CSV/JSON/JSONL schema preview and ingestion"
+    },
+    {
+      "name": "history",
+      "description": "Per-dataset search history"
+    },
+    {
+      "name": "favorites",
+      "description": "Saved favorite searches"
+    },
+    {
+      "name": "config",
+      "description": "Runtime configuration inspection and updates"
+    }
+  ]
+}

@@ -21,7 +21,8 @@ pub use fusion::{FtsMatch, FusedMatch, FusionParams, HybridFusion, ReciprocalRan
 
 const DEFAULT_SEARCH_LIMIT: i64 = 1000;
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Debug, Clone, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct SearchParams {
     #[serde(rename = "query")]
     pub search_str: String,
@@ -200,7 +201,7 @@ pub fn build_fts_match_expr(raw: &str) -> String {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct SearchResult {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<String>>,

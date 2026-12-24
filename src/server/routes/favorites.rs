@@ -18,29 +18,47 @@ use serde::Deserialize;
 
 use crate::server::startup::ServerState;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct FavoriteSearchDetail {
-    query: String,
-    filters: Option<String>,
-    strategy: String,
+#[derive(Debug, Clone, Default, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct FavoriteSearchDetail {
+    pub query: String,
+    pub filters: Option<String>,
+    pub strategy: String,
     #[serde(default)]
-    peso_fts: f32,
+    pub peso_fts: f32,
     #[serde(default)]
-    peso_semantic: f32,
+    pub peso_semantic: f32,
     #[serde(default)]
-    neighbors: u64,
+    pub neighbors: u64,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
-struct Resultados {
-    id: u64,
-    nombre: String,
-    data: String,
-    busquedas: Vec<(String, String)>,
-    detalles: Vec<FavoriteSearchDetail>,
-    fecha: String,
+#[derive(Debug, Clone, Default, Serialize, utoipa::ToSchema)]
+pub struct Resultados {
+    pub id: u64,
+    pub nombre: String,
+    pub data: String,
+    pub busquedas: Vec<(String, String)>,
+    pub detalles: Vec<FavoriteSearchDetail>,
+    pub fecha: String,
 }
 
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[allow(dead_code)]
+pub struct FavoritesListResponse {
+    pub favoritos: Vec<Resultados>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/{doc}/favorites",
+    tag = "favorites",
+    params(("doc" = String, Path, description = "Document name")),
+    security(("cookie_auth" = []), ("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Saved favorites for dataset", body = FavoritesListResponse),
+        (status = 400, description = "Document not found", body = crate::server::into_http::ApiErrorResponse),
+        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse)
+    )
+)]
 #[tracing::instrument(name = "favorites.fetch", skip(app))]
 pub async fn favoritos(
     Path(doc): Path<String>,
@@ -127,25 +145,38 @@ pub async fn favoritos(
     Ok(Json(json! ({ "favoritos": favoritos})))
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, utoipa::ToSchema)]
 pub struct FavParams {
-    nombre: String,
-    data: Vec<String>,
-    busquedas: Vec<Busquedas>,
+    pub nombre: String,
+    pub data: Vec<String>,
+    pub busquedas: Vec<Busquedas>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
-struct Busquedas {
-    query: String,
-    strategy: String,
+#[derive(Serialize, Deserialize, Debug, utoipa::ToSchema)]
+pub struct Busquedas {
+    pub query: String,
+    pub strategy: String,
     #[serde(default)]
-    peso_fts: f32,
+    pub peso_fts: f32,
     #[serde(default)]
-    peso_semantic: f32,
+    pub peso_semantic: f32,
     #[serde(default)]
-    neighbors: u64,
+    pub neighbors: u64,
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/{doc}/favorites",
+    tag = "favorites",
+    params(("doc" = String, Path, description = "Document name")),
+    request_body = FavParams,
+    security(("cookie_auth" = []), ("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Favorite saved", body = String),
+        (status = 400, description = "Document not found or invalid query", body = crate::server::into_http::ApiErrorResponse),
+        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse)
+    )
+)]
 #[tracing::instrument(skip(app), name = "favorites.add")]
 pub async fn add_favoritos(
     Path(doc): Path<String>,
@@ -208,6 +239,21 @@ pub async fn add_favoritos(
     Ok((StatusCode::OK, "Busqueda añadida a favoritos exitosamente!".to_string()))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/api/{doc}/favorites",
+    tag = "favorites",
+    params(
+        ("doc" = String, Path, description = "Document name"),
+        ("nombre" = String, Query, description = "Favorite name to delete")
+    ),
+    security(("cookie_auth" = []), ("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Favorite deleted"),
+        (status = 400, description = "Document not found", body = crate::server::into_http::ApiErrorResponse),
+        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse)
+    )
+)]
 #[tracing::instrument(skip(app), name = "favorites.deleting")]
 pub async fn delete_favoritos(
     Path(doc): Path<String>,

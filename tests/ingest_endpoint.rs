@@ -1384,6 +1384,7 @@ async fn test_update_and_reset_config_persists_yaml_and_updates_live_state() {
 }
 
 #[tokio::test]
+// gulfi[verify deploy.auth.full-gate-and-sessions]
 async fn test_auth_middleware_sqlite_sessions_bearer_and_logout() {
     let (mut state, db_path) = test_state();
     let config_path = state.config_path.clone();
@@ -1550,6 +1551,7 @@ async fn test_auth_middleware_sqlite_sessions_bearer_and_logout() {
 }
 
 #[tokio::test]
+// gulfi[verify deploy.auth.non-loopback-guard]
 async fn test_non_loopback_bind_requires_auth_unless_overridden() {
     let mut settings = gulfi::server::configuration::Settings::default();
     settings.app_settings.host = "0.0.0.0".parse().unwrap();
@@ -1563,6 +1565,7 @@ async fn test_non_loopback_bind_requires_auth_unless_overridden() {
 }
 
 #[tokio::test]
+// gulfi[verify deploy.net.fail-fast-bind]
 async fn test_port_bind_fails_fast_instead_of_random_fallback() {
     let occupied = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind occupied port");
     let busy_port = occupied.local_addr().expect("local addr").port();
@@ -1587,6 +1590,8 @@ async fn test_port_bind_fails_fast_instead_of_random_fallback() {
 }
 
 #[tokio::test]
+// gulfi[verify deploy.tls.validation-and-redirect]
+// gulfi[verify deploy.auth.full-gate-and-sessions]
 async fn test_tls_validation_and_redirect_uri_and_secure_cookie() {
     // 1. Partial TLS config fails fast
     let mut settings = gulfi::server::configuration::Settings::default();
@@ -1650,6 +1655,10 @@ async fn test_tls_validation_and_redirect_uri_and_secure_cookie() {
 }
 
 #[tokio::test]
+// gulfi[verify deploy.hardening.security-headers]
+// gulfi[verify deploy.hardening.rate-limiting]
+// gulfi[verify deploy.hardening.ingest-concurrency]
+// gulfi[verify deploy.hardening.sanitize-500]
 async fn test_edge_hardening_security_headers_rate_limit_concurrency_and_500_sanitization() {
     use axum::response::IntoResponse;
 
@@ -1794,6 +1803,8 @@ async fn test_edge_hardening_security_headers_rate_limit_concurrency_and_500_san
 }
 
 #[tokio::test]
+// gulfi[verify deploy.storage.read-pool-and-health]
+// gulfi[verify deploy.storage.online-backup]
 async fn test_read_pool_db_health_check_and_online_backup() {
     let (state, db_path) = test_state();
     let cfg_path = state.config_path.clone();
@@ -1861,4 +1872,40 @@ async fn test_read_pool_db_health_check_and_online_backup() {
         let _ = std::fs::remove_file(format!("{}-wal", p.display()));
         let _ = std::fs::remove_file(format!("{}-shm", p.display()));
     }
+}
+
+#[test]
+// gulfi[verify deploy.config.env-overrides]
+// gulfi[verify deploy.logging.journald-and-json]
+fn test_env_overrides_and_journald_logging_modes() {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
+    let cfg_path = std::env::temp_dir().join(format!("gulfi_env_verify_{nanos}.yml"));
+    gulfi::server::configuration::ensure_default_config_file(&cfg_path).expect("write default");
+
+    let env = std::collections::HashMap::from([
+        ("GULFI_APP_SETTINGS__PORT".to_owned(), "443".to_owned()),
+        ("GULFI_APP_SETTINGS__LOG_FILE".to_owned(), String::new()),
+        ("GULFI_APP_SETTINGS__LOG_FORMAT".to_owned(), "json".to_owned()),
+    ]);
+    let loaded =
+        gulfi::server::configuration::get_configuration_from_with_env(Some(&cfg_path), Some(env))
+            .expect("load with env");
+    assert_eq!(loaded.app_settings.port, 443);
+    assert_eq!(loaded.app_settings.log_file, None);
+    assert_eq!(loaded.app_settings.log_format, gulfi::server::configuration::LogFormat::Json);
+
+    let _compact = gulfi::server::telemetry::get_subscriber(
+        "info",
+        None,
+        gulfi::server::configuration::LogFormat::Compact,
+        false,
+    );
+    let _json = gulfi::server::telemetry::get_subscriber(
+        "info",
+        None,
+        gulfi::server::configuration::LogFormat::Json,
+        false,
+    );
+
+    let _ = std::fs::remove_file(&cfg_path);
 }

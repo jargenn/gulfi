@@ -415,6 +415,7 @@ pub fn get_configuration_from(config_path: Option<&Path>) -> Result<Settings, co
 }
 
 /// Loads configuration with an optional explicit environment map (primarily for deterministic tests).
+// gulfi[impl deploy.config.env-overrides]
 pub fn get_configuration_from_with_env(
     config_path: Option<&Path>,
     env_override: Option<HashMap<String, String>>,

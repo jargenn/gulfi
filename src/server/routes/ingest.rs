@@ -24,7 +24,32 @@ use crate::ingest::{
 use crate::server::{into_http::HttpError, startup::ServerState};
 use crate::types::embedding_events::EmbeddingEventKind;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Multipart form payload accepted by `/api/ingest`, `/api/ingest/stream`, and `/api/ingest/preview`.
+#[derive(Debug, utoipa::ToSchema)]
+#[allow(dead_code)]
+pub struct IngestMultipartForm {
+    /// One or more `.csv`, `.tsv`, `.json`, `.jsonl`, or `.ndjson` files.
+    #[schema(value_type = Vec<String>, format = Binary)]
+    pub file: Vec<Vec<u8>>,
+    /// Required for `/api/ingest` and `/api/ingest/stream`: comma-separated or repeated column names to embed.
+    pub embed_cols: Option<String>,
+    /// Optional dataset name override.
+    pub name: Option<String>,
+    /// Optional comma-separated or repeated UNIQUE column names.
+    pub unique_cols: Option<String>,
+    /// Drop and recreate existing tables before ingesting (`true` / `1`).
+    pub force: Option<bool>,
+    /// Indexing strategy: `none`, `fts` (default), `vector`, or `all`.
+    pub strategy: Option<String>,
+    /// Embedding batch size (default `512`).
+    pub chunk_size: Option<usize>,
+    /// Maximum concurrent embedding requests (default `4`).
+    pub concurrency: Option<usize>,
+    /// Exponential backoff base delay in milliseconds (default `2000`).
+    pub base_delay_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct FileSchemaPreview {
     pub filename: String,
     pub filetype: Filetype,
@@ -32,7 +57,7 @@ pub struct FileSchemaPreview {
     pub columns: Vec<ColumnProfile>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct IngestPreview {
     pub suggested_name: String,
     pub files: usize,
@@ -46,6 +71,19 @@ pub struct IngestPreview {
 /// Accepts `multipart/form-data` with one or more `file` parts (`.csv`, `.tsv`, `.json`,
 /// `.jsonl`, `.ndjson`) and returns inferred column metadata, sample values, and suggested
 /// `embed` / `unique` columns without modifying the database.
+#[utoipa::path(
+    post,
+    path = "/api/ingest/preview",
+    tag = "ingest",
+    request_body(content = IngestMultipartForm, content_type = "multipart/form-data"),
+    security(("cookie_auth" = []), ("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Inferred schema preview", body = IngestPreview),
+        (status = 400, description = "Invalid multipart input", body = crate::server::into_http::ApiErrorResponse),
+        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse),
+        (status = 429, description = "Rate limit exceeded", body = crate::server::into_http::ApiErrorResponse)
+    )
+)]
 #[instrument(name = "ingest.preview", skip(multipart))]
 pub async fn preview_ingest(multipart: Multipart) -> Result<Json<IngestPreview>, HttpError> {
     let (files, options) = parse_ingest_multipart(multipart).await?;
@@ -124,8 +162,23 @@ pub async fn preview_ingest(multipart: Multipart) -> Result<Json<IngestPreview>,
 /// - `chunk_size`: optional batch size for embedding requests (default `512`)
 /// - `concurrency`: optional max concurrent `OpenAI` requests (default `4`)
 /// - `base_delay_ms`: optional exponential backoff base delay in ms (default `2000`)
+#[utoipa::path(
+    post,
+    path = "/api/ingest",
+    tag = "ingest",
+    request_body(content = IngestMultipartForm, content_type = "multipart/form-data"),
+    security(("cookie_auth" = []), ("bearer_auth" = [])),
+    responses(
+        (status = 201, description = "Dataset ingested", body = IngestReport),
+        (status = 400, description = "Invalid multipart input", body = crate::server::into_http::ApiErrorResponse),
+        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse),
+        (status = 429, description = "Rate limit exceeded", body = crate::server::into_http::ApiErrorResponse),
+        (status = 503, description = "Ingest concurrency limit reached", body = crate::server::into_http::ApiErrorResponse)
+    )
+)]
 #[instrument(name = "ingest.upload", skip(app, multipart))]
 // gulfi[impl api.ingest.multipart-roundtrip]
+// gulfi[impl deploy.hardening.ingest-concurrency]
 pub async fn ingest_document(
     State(app): State<ServerState>,
     multipart: Multipart,
@@ -208,9 +261,24 @@ fn send_ndjson(
 /// Same multipart input as `POST /api/ingest`, but streams newline-delimited JSON
 /// (`application/x-ndjson`) progress events as files, FTS indexing, and embedding chunks
 /// complete, ending with a `done` (carrying `IngestReport`) or `error` event.
+#[utoipa::path(
+    post,
+    path = "/api/ingest/stream",
+    tag = "ingest",
+    request_body(content = IngestMultipartForm, content_type = "multipart/form-data"),
+    security(("cookie_auth" = []), ("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Newline-delimited JSON progress stream", content_type = "application/x-ndjson", body = String),
+        (status = 400, description = "Invalid multipart input", body = crate::server::into_http::ApiErrorResponse),
+        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse),
+        (status = 429, description = "Rate limit exceeded", body = crate::server::into_http::ApiErrorResponse),
+        (status = 503, description = "Ingest concurrency limit reached", body = crate::server::into_http::ApiErrorResponse)
+    )
+)]
 #[instrument(name = "ingest.upload_stream", skip(app, multipart))]
 // gulfi[impl api.ingest.stream-progress]
 // gulfi[impl api.ingest.partial-embed-resilience]
+// gulfi[impl deploy.hardening.ingest-concurrency]
 pub async fn ingest_document_stream(
     State(app): State<ServerState>,
     multipart: Multipart,

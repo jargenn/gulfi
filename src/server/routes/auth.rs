@@ -219,6 +219,7 @@ async fn is_request_authenticated(
     Ok(valid)
 }
 
+// gulfi[impl deploy.auth.full-gate-and-sessions]
 pub async fn require_auth(
     State(app): State<ServerState>,
     req: Request<Body>,
@@ -242,18 +243,26 @@ pub async fn require_auth(
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AuthStatusResponse {
     pub enabled: bool,
     pub authenticated: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct LoginRequest {
     pub password: String,
 }
 
 /// `GET /api/auth/status`
+#[utoipa::path(
+    get,
+    path = "/api/auth/status",
+    tag = "auth",
+    responses(
+        (status = 200, description = "Current authentication state", body = AuthStatusResponse)
+    )
+)]
 pub async fn auth_status(
     State(app): State<ServerState>,
     headers: HeaderMap,
@@ -265,6 +274,17 @@ pub async fn auth_status(
 }
 
 /// `POST /api/auth/login`
+#[utoipa::path(
+    post,
+    path = "/api/auth/login",
+    tag = "auth",
+    request_body = LoginRequest,
+    responses(
+        (status = 200, description = "Authenticated and session cookie issued", body = AuthStatusResponse),
+        (status = 401, description = "Invalid credentials", body = crate::server::into_http::ApiErrorResponse),
+        (status = 429, description = "Rate limit exceeded", body = crate::server::into_http::ApiErrorResponse)
+    )
+)]
 #[tracing::instrument(skip(app, headers, payload), name = "auth.login")]
 pub async fn auth_login(
     State(app): State<ServerState>,
@@ -325,6 +345,14 @@ pub async fn auth_login(
 }
 
 /// `POST /api/auth/logout`
+#[utoipa::path(
+    post,
+    path = "/api/auth/logout",
+    tag = "auth",
+    responses(
+        (status = 204, description = "Session invalidated and cookie cleared")
+    )
+)]
 #[tracing::instrument(skip(app, headers), name = "auth.logout")]
 pub async fn auth_logout(
     State(app): State<ServerState>,

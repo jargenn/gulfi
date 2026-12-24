@@ -20,6 +20,20 @@ fn main() -> eyre::Result<()> {
 }
 
 fn run_cli(mut cli: Cli) -> Result<(), CliError> {
+    if let Command::Openapi { output } = cli.command {
+        let spec = gulfi::server::openapi::openapi_json()
+            .map_err(|e| eyre::eyre!("Failed to serialize OpenAPI specification: {e}"))?;
+        if let Some(path) = output {
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent).map_err(eyre::Report::from)?;
+            }
+            std::fs::write(&path, spec).map_err(eyre::Report::from)?;
+        } else {
+            print!("{spec}");
+        }
+        return Ok(());
+    }
+
     let config = get_configuration_from(cli.config.as_deref())?;
     cli.merge_with_config(&config);
 
@@ -112,6 +126,7 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
                 "Database backup completed"
             );
         }
+        Command::Openapi { .. } => unreachable!("handled before loading config"),
     }
 
     Ok(())

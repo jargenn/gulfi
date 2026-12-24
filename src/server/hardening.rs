@@ -104,6 +104,7 @@ impl IpRateLimiter {
 ///
 /// Extracts peer IP from [`ConnectInfo<SocketAddr>`] when present, falling back to `127.0.0.1`
 /// for in-process router tests without a TCP socket.
+// gulfi[impl deploy.hardening.rate-limiting]
 pub async fn rate_limit_middleware(
     State(limiter): State<IpRateLimiter>,
     request: Request<Body>,
@@ -135,6 +136,7 @@ pub async fn rate_limit_middleware(
 /// Axum middleware adding standard HTTP security response headers.
 ///
 /// Emits `Strict-Transport-Security` only when `tls_enabled` is `true`.
+// gulfi[impl deploy.hardening.security-headers]
 pub async fn security_headers_middleware(
     State(tls_enabled): State<bool>,
     request: Request<Body>,

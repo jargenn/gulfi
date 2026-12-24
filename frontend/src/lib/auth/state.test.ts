@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { initAuth, updateAuth } from "./state";
 
+// ui[verify auth.gate.login-and-logout]
 describe("auth TEA update", () => {
   it("fetches auth status on init and handles login/logout transitions", () => {
     let [model, cmds] = initAuth();

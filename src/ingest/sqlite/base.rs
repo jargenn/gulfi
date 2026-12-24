@@ -28,7 +28,7 @@ const KEYWORDS: &[&str] = &[
     "INDEX", "TRIGGER", "VIRTUAL", "VALUES",
 ];
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SyncStatistics {
     pub total_inserted: usize,
     pub average: f32,
@@ -66,6 +66,7 @@ pub fn open_read_only_connection<P: AsRef<Path>>(
 
 /// Creates a consistent, compacted online backup of `source_db` at `dest_path` using SQLite's
 /// `VACUUM INTO`. Safe to run while Gulfi is serving traffic in WAL mode.
+// gulfi[impl deploy.storage.online-backup]
 pub fn backup_database<P: AsRef<Path>, Q: AsRef<Path>>(
     source_db: P,
     dest_path: Q,

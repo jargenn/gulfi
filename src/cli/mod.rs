@@ -114,6 +114,12 @@ pub enum Command {
         #[arg(long, default_value = "false")]
         overwrite: bool,
     },
+    /// Exports Gulfi's OpenAPI 3.1 specification as JSON.
+    Openapi {
+        /// Write the JSON specification to this file instead of stdout.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
 }
 
 impl Cli {

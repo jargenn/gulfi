@@ -12,6 +12,18 @@ use tracing::{error, warn};
 
 use crate::server::startup::CacheError;
 
+/// Standard JSON error payload returned by Gulfi HTTP endpoints.
+#[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
+#[allow(dead_code)]
+pub struct ApiErrorResponse {
+    pub code: String,
+    pub err: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub msg: Option<String>,
+}
+
 pub type SearchResult = Result<Response, HttpError>;
 
 pub trait IntoHttp {
@@ -148,6 +160,7 @@ impl IntoResponse for HttpError {
             )
                 .into_response(),
 
+            // gulfi[impl deploy.hardening.sanitize-500]
             HttpError::Internal { .. } => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "code": code, "err": "Internal server error", "date": date })),

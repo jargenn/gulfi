@@ -34,6 +34,7 @@ impl ColoredOnResponse {
         self
     }
 
+    // gulfi[impl deploy.logging.journald-and-json]
     pub fn with_ansi(mut self, ansi: bool) -> Self {
         self.ansi = ansi;
         self

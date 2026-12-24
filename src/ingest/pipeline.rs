@@ -64,7 +64,7 @@ impl Default for IngestOptions {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct IngestReport {
     pub document: Document,
     pub files_processed: usize,

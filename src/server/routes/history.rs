@@ -18,6 +18,18 @@ use crate::server::{
 };
 use crate::types::SearchStrategy;
 
+#[utoipa::path(
+    get,
+    path = "/api/{doc}/history",
+    tag = "history",
+    params(("doc" = String, Path, description = "Document name")),
+    security(("cookie_auth" = []), ("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Search history summary", body = [HistorialView]),
+        (status = 400, description = "Document not found", body = crate::server::into_http::ApiErrorResponse),
+        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse)
+    )
+)]
 #[axum::debug_handler]
 #[tracing::instrument(name = "history.fetch_summary", skip(app))]
 pub async fn historial_summary(
@@ -55,6 +67,18 @@ pub async fn historial_summary(
     Ok(Json(result))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/{doc}/history-full",
+    tag = "history",
+    params(("doc" = String, Path, description = "Document name")),
+    security(("cookie_auth" = []), ("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Detailed search history", body = [HistorialFullView]),
+        (status = 400, description = "Document not found", body = crate::server::into_http::ApiErrorResponse),
+        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse)
+    )
+)]
 #[axum::debug_handler]
 #[tracing::instrument(name = "history.fetch_detailed", skip(app))]
 pub async fn historial_detailed(
@@ -127,6 +151,22 @@ pub async fn historial_detailed(
     Ok(Json(result))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/api/{doc}/history",
+    tag = "history",
+    params(
+        ("doc" = String, Path, description = "Document name"),
+        ("id" = Option<i64>, Query, description = "History entry ID to delete"),
+        ("query" = Option<String>, Query, description = "Query string to delete (used when id is omitted)")
+    ),
+    security(("cookie_auth" = []), ("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "History entry deleted"),
+        (status = 400, description = "Document not found", body = crate::server::into_http::ApiErrorResponse),
+        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse)
+    )
+)]
 #[tracing::instrument(skip(app), name = "history.deleting")]
 pub async fn delete_historial(
     Path(doc): Path<String>,

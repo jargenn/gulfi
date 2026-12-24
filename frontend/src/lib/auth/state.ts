@@ -43,6 +43,7 @@ export function initAuth(): UpdateResult<AuthModel, AuthCmd> {
   );
 }
 
+// ui[impl auth.gate.login-and-logout]
 export function updateAuth(model: AuthModel, msg: AuthMsg): UpdateResult<AuthModel, AuthCmd> {
   switch (msg.type) {
     case "STATUS_LOADED":

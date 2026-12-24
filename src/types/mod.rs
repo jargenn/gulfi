@@ -7,7 +7,17 @@ use rusqlite::{
 };
 use thiserror::Error;
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(
+    serde::Serialize,
+    serde::Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    utoipa::ToSchema,
+)]
 pub enum SearchStrategy {
     #[default]
     Fts,

@@ -94,6 +94,7 @@ impl<W: Write> Write for StripAnsiWriter<W> {
     }
 }
 
+// gulfi[impl deploy.logging.journald-and-json]
 pub fn get_subscriber(
     env_filter: &str,
     log_file: Option<&Path>,

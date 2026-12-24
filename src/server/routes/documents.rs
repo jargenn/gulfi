@@ -7,6 +7,16 @@ use axum::{
 
 use crate::server::{into_http::HttpError, startup::ServerState};
 
+#[utoipa::path(
+    get,
+    path = "/api/documents",
+    tag = "documents",
+    security(("cookie_auth" = []), ("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "List of ingested datasets", body = [DocumentSummary]),
+        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse)
+    )
+)]
 pub async fn documents(
     State(app): State<ServerState>,
 ) -> Result<Json<Vec<DocumentSummary>>, HttpError> {
@@ -16,6 +26,18 @@ pub async fn documents(
     Ok(Json(docs))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/api/documents/{doc}",
+    tag = "documents",
+    params(("doc" = String, Path, description = "Document name to delete")),
+    security(("cookie_auth" = []), ("bearer_auth" = [])),
+    responses(
+        (status = 204, description = "Dataset deleted"),
+        (status = 400, description = "Dataset not found or invalid name", body = crate::server::into_http::ApiErrorResponse),
+        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse)
+    )
+)]
 pub async fn delete_document(
     Path(doc): Path<String>,
     State(app): State<ServerState>,

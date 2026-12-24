@@ -70,6 +70,10 @@ nix-build-static:
     nix build .#static -L
     file ./result/bin/gulfi
 
+# Regenerate docs/openapi.json from the compiled server routes
+openapi:
+    cargo run --bin gulfi -- openapi --output docs/openapi.json
+
 # Launch the interactive Tracey spec dashboard
 tracey *args:
     #!/usr/bin/env bash

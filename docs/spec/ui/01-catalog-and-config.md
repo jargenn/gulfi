@@ -27,3 +27,11 @@ human-readable byte sizes.
 ui[config.runtime.load-and-refresh]
 The configuration state machine MUST fetch runtime configuration on `init` and
 handle load, manual refresh, and error state transitions cleanly.
+
+## Authentication Gate
+
+ui[auth.gate.login-and-logout]
+When backend authentication is enabled and the session is unauthenticated, the
+authentication state machine MUST gate the interface behind the login flow,
+transition to authenticated on successful login, and return to the login gate on
+logout.
