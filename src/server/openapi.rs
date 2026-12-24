@@ -124,7 +124,7 @@ impl Modify for SecurityAddon {
 )]
 pub struct ApiDoc;
 
-/// Renders Gulfi's OpenAPI 3.1 document as deterministic, pretty-printed JSON with a trailing newline.
+/// Renders Gulfi's `OpenAPI` 3.1 document as deterministic, pretty-printed JSON with a trailing newline.
 pub fn openapi_json() -> Result<String, serde_json::Error> {
     let mut json = ApiDoc::openapi().to_pretty_json()?;
     json.push('\n');
