@@ -25,7 +25,7 @@ pub async fn historial_summary(
     State(app): State<ServerState>,
 ) -> eyre::Result<Json<Vec<HistorialView>>, HttpError> {
     let result = app
-        .with_db(move |conn| {
+        .with_read_db(move |conn| {
             let doc_exists = crate::ingest::document_exists(conn, &doc)
                 .map_err(|e| HttpError::from_report(&e))?;
 
@@ -62,7 +62,7 @@ pub async fn historial_detailed(
     State(app): State<ServerState>,
 ) -> eyre::Result<Json<Vec<HistorialFullView>>, HttpError> {
     let result = app
-        .with_db(move |conn| {
+        .with_read_db(move |conn| {
             let doc_exists =
                 crate::ingest::document_exists(conn, &doc).map_err(|e| HttpError::from_report(&e))?;
 

@@ -11,7 +11,7 @@ pub async fn documents(
     State(app): State<ServerState>,
 ) -> Result<Json<Vec<DocumentSummary>>, HttpError> {
     let docs = app
-        .with_db(|conn| list_document_summaries(conn).map_err(|e| HttpError::from_report(&e)))
+        .with_read_db(|conn| list_document_summaries(conn).map_err(|e| HttpError::from_report(&e)))
         .await?;
     Ok(Json(docs))
 }

@@ -47,6 +47,7 @@ fn test_state() -> (ServerState, std::path::PathBuf) {
     let settings = gulfi::server::configuration::Settings::default();
     let runtime_cfg =
         RuntimeConfig::from_settings(&settings, settings.app_settings.port, &config_path);
+    let read_pool = gulfi::server::startup::ReadPool::open(&db_path, 2).expect("read pool");
     let state = ServerState {
         embeddings_provider: Arc::new(RwLock::new(EmbeddingClient::new(
             "http://127.0.0.1:1".into(),
@@ -56,6 +57,7 @@ fn test_state() -> (ServerState, std::path::PathBuf) {
             None,
         ))),
         db: Arc::new(Mutex::new(conn)),
+        read_pool,
         embeddings_cache: Cache::builder().time_to_live(Duration::from_secs(60)).build(),
         settings: Arc::new(RwLock::new(settings)),
         config: Arc::new(RwLock::new(runtime_cfg)),
@@ -1785,6 +1787,76 @@ async fn test_edge_hardening_security_headers_rate_limit_concurrency_and_500_san
     drop(held_permits);
     drop(busy_permits);
     for p in [cfg_path_http, db_path_http, cfg_path_tls, db_path_tls, cfg_path_busy, db_path_busy] {
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(format!("{}-wal", p.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", p.display()));
+    }
+}
+
+#[tokio::test]
+async fn test_read_pool_db_health_check_and_online_backup() {
+    let (state, db_path) = test_state();
+    let cfg_path = state.config_path.clone();
+    let write_db = Arc::clone(&state.db);
+    let app = build_router(state).expect("router");
+
+    // 1. Even while the primary write mutex is held on another thread, health_check and documents
+    //    succeed via the WAL read pool.
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let lock_holder = std::thread::spawn(move || {
+        let _guard = write_db.lock().unwrap();
+        locked_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+    });
+    locked_rx.recv().unwrap();
+
+    let health_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/health_check")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(health_resp.status(), StatusCode::NO_CONTENT);
+
+    let docs_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/documents")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(docs_resp.status(), StatusCode::OK);
+
+    release_tx.send(()).unwrap();
+    lock_holder.join().unwrap();
+
+    // 2. Online backup via VACUUM INTO succeeds while the DB is open, respects overwrite flag,
+    //    and produces a valid standalone SQLite database.
+    let backup_path = db_path.with_extension("backup.db");
+    gulfi::ingest::backup_database(&db_path, &backup_path, false).expect("initial backup");
+    assert!(backup_path.exists());
+
+    assert!(
+        gulfi::ingest::backup_database(&db_path, &backup_path, false).is_err(),
+        "backup should refuse to overwrite without --overwrite"
+    );
+    gulfi::ingest::backup_database(&db_path, &backup_path, true).expect("overwrite backup");
+
+    let backup_conn = open_connection(&backup_path).expect("open backup");
+    let one: i64 = backup_conn.query_row("SELECT 1", [], |r| r.get(0)).expect("select 1");
+    assert_eq!(one, 1);
+
+    for p in [cfg_path, db_path, backup_path] {
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(format!("{}-wal", p.display()));
         let _ = std::fs::remove_file(format!("{}-shm", p.display()));

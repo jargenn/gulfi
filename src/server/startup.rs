@@ -1,5 +1,7 @@
 use crate::embeddings::EmbeddingClient;
-use crate::ingest::{open_connection, setup_base_tables};
+use crate::ingest::{
+    MEMORY_DB_PATH, open_connection, open_read_only_connection, setup_base_tables,
+};
 use axum::{
     Extension, Router,
     body::Body,
@@ -20,8 +22,11 @@ use rusqlite::Connection;
 use std::io;
 use std::{
     net::{IpAddr, SocketAddr},
-    path::PathBuf,
-    sync::{Arc, Mutex, RwLock},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tower::{ServiceBuilder, limit::ConcurrencyLimitLayer};
@@ -62,10 +67,39 @@ pub struct EmbeddingCacheKey {
     pub query: String,
 }
 
+pub const DEFAULT_READ_POOL_SIZE: usize = 4;
+
+/// Bounded round-robin pool of read-only SQLite connections for concurrent WAL reads.
+#[derive(Debug, Clone)]
+pub struct ReadPool {
+    conns: Arc<Vec<Mutex<Connection>>>,
+    next: Arc<AtomicUsize>,
+}
+
+impl ReadPool {
+    /// Opens `size` read-only connections against `db_path`.
+    /// Returns `Ok(None)` for in-memory databases (`:memory:`), where callers fall back to the
+    /// primary connection.
+    pub fn open(db_path: &Path, size: usize) -> Result<Option<Self>> {
+        if db_path == Path::new(MEMORY_DB_PATH) || db_path.as_os_str().is_empty() {
+            return Ok(None);
+        }
+
+        let count = size.max(1);
+        let mut conns = Vec::with_capacity(count);
+        for _ in 0..count {
+            conns.push(Mutex::new(open_read_only_connection(db_path)?));
+        }
+
+        Ok(Some(Self { conns: Arc::new(conns), next: Arc::new(AtomicUsize::new(0)) }))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ServerState {
     pub embeddings_provider: Arc<RwLock<EmbeddingClient>>,
     pub db: Arc<Mutex<Connection>>,
+    pub read_pool: Option<ReadPool>,
     pub embeddings_cache: Cache<EmbeddingCacheKey, Arc<Vec<f32>>>,
     pub settings: Arc<RwLock<Settings>>,
     pub config: Arc<RwLock<RuntimeConfig>>,
@@ -105,6 +139,29 @@ impl ServerState {
     /// Returns a cloned snapshot of the active [`EmbeddingClient`].
     pub fn embedding_client(&self) -> EmbeddingClient {
         self.embeddings_provider.read().expect("embeddings_provider RwLock poisoned").clone()
+    }
+
+    /// Runs a blocking SQLite read-only operation against the WAL read pool (falling back to the
+    /// primary connection for in-memory databases or tests without a read pool).
+    pub async fn with_read_db<F, T>(&self, f: F) -> Result<T, HttpError>
+    where
+        F: FnOnce(&Connection) -> Result<T, HttpError> + Send + 'static,
+        T: Send + 'static,
+    {
+        if let Some(pool) = &self.read_pool {
+            let idx = pool.next.fetch_add(1, Ordering::Relaxed) % pool.conns.len();
+            let conns = Arc::clone(&pool.conns);
+            return tokio::task::spawn_blocking(move || {
+                let conn = conns[idx].lock().map_err(|_| HttpError::Internal {
+                    err: "Read database mutex poisoned".to_owned(),
+                })?;
+                f(&conn)
+            })
+            .await
+            .map_err(|e| HttpError::Internal { err: format!("Read database task failed: {e}") })?;
+        }
+
+        self.with_db(move |conn| f(conn)).await
     }
 
     /// Runs a blocking SQLite operation on the shared connection inside `tokio::task::spawn_blocking`.
@@ -285,6 +342,7 @@ impl Application {
         let db_path = configuration.db_settings.path.clone();
         let conn = open_connection(&db_path)?;
         setup_base_tables(&conn)?;
+        let read_pool = ReadPool::open(&db_path, DEFAULT_READ_POOL_SIZE)?;
         let db = Arc::new(Mutex::new(conn));
 
         let embeddings_provider = EmbeddingClient::from_settings(&configuration.embedding_provider);
@@ -314,6 +372,7 @@ impl Application {
         let state = ServerState {
             embeddings_provider: Arc::new(RwLock::new(embeddings_provider)),
             db,
+            read_pool,
             embeddings_cache: Cache::builder()
                 .max_capacity(1_000)
                 // TTL

@@ -241,6 +241,29 @@ in
       default = { };
       description = "Typed Gulfi configuration rendered to YAML.";
     };
+
+    backup = {
+      enable = lib.mkEnableOption "automated periodic online SQLite backups for Gulfi";
+
+      interval = lib.mkOption {
+        type = lib.types.str;
+        default = "daily";
+        example = "03:30";
+        description = "Systemd OnCalendar schedule for running online SQLite backups.";
+      };
+
+      dir = lib.mkOption {
+        type = lib.types.path;
+        default = "/var/backups/gulfi";
+        description = "Directory where timestamped SQLite backup snapshots are stored.";
+      };
+
+      keepDays = lib.mkOption {
+        type = lib.types.nullOr lib.types.ints.positive;
+        default = 14;
+        description = "Delete backup snapshots older than this many days (null disables pruning).";
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -310,5 +333,58 @@ in
     networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall (
       [ cfg.settings.app_settings.port ] ++ lib.optional (redirectPort != null) redirectPort
     );
+
+    systemd.tmpfiles.rules = lib.mkIf cfg.backup.enable [
+      "d ${toString cfg.backup.dir} 0750 root root -"
+    ];
+
+    systemd.services.gulfi-backup = lib.mkIf cfg.backup.enable {
+      description = "Online SQLite backup for Gulfi";
+      after = [ "gulfi.service" ];
+
+      path = [
+        pkgs.coreutils
+        pkgs.findutils
+      ];
+
+      script = ''
+        set -euo pipefail
+        timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+        target="${toString cfg.backup.dir}/gulfi-$timestamp.db"
+        ${lib.getExe cfg.package} \
+          --config ${configFile} \
+          --database-path ${lib.escapeShellArg (toString cfg.settings.db_settings.path)} \
+          backup "$target"
+      ''
+      + lib.optionalString (cfg.backup.keepDays != null) ''
+        find ${lib.escapeShellArg (toString cfg.backup.dir)} \
+          -maxdepth 1 -type f -name 'gulfi-*.db' \
+          -mtime +${toString cfg.backup.keepDays} -delete
+      '';
+
+      serviceConfig = {
+        Type = "oneshot";
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        ReadWritePaths = [
+          cfg.dataDir
+          cfg.backup.dir
+        ];
+        UMask = "0077";
+      };
+    };
+
+    systemd.timers.gulfi-backup = lib.mkIf cfg.backup.enable {
+      description = "Periodic online SQLite backup timer for Gulfi";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = cfg.backup.interval;
+        Persistent = true;
+        RandomizedDelaySec = "5m";
+      };
+    };
   };
 }

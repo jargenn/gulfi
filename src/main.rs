@@ -91,6 +91,27 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
 
             info!(elapsed_ms = start.elapsed().as_millis(), "Ingestion finished");
         }
+        Command::Backup { output, overwrite } => {
+            let log_level = cli.loglevel.as_deref().unwrap_or(&config.app_settings.log_level);
+            let subscriber = get_subscriber(
+                log_level,
+                config.app_settings.log_file.as_deref(),
+                config.app_settings.log_format,
+                ansi,
+            );
+            init_subscriber(subscriber);
+            let db_path = cli.db.as_ref().expect("db file missing");
+            let start = Instant::now();
+
+            gulfi::ingest::backup_database(db_path, &output, overwrite)?;
+
+            info!(
+                source = %db_path.display(),
+                output = %output.display(),
+                elapsed_ms = start.elapsed().as_millis(),
+                "Database backup completed"
+            );
+        }
     }
 
     Ok(())

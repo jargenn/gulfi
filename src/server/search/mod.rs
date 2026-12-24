@@ -74,15 +74,23 @@ pub async fn run_search(
             .into_inner()
     };
 
-    state
-        .with_db(move |conn| {
+    let (res, search) = state
+        .with_read_db(move |conn| {
             let span = info_span!("search.query");
             let _guard = span.enter();
             let res = execute_search(conn, &search, query_emb)?;
-            record_search_history(conn, &search);
-            Ok(res)
+            Ok((res, search))
         })
-        .await
+        .await?;
+
+    let _ = state
+        .with_db(move |conn| {
+            record_search_history(conn, &search);
+            Ok(())
+        })
+        .await;
+
+    Ok(res)
 }
 
 async fn prepare_search(
@@ -91,7 +99,7 @@ async fn prepare_search(
 ) -> Result<StreamSearch, HttpError> {
     let doc_name = params.document.clone();
     let document = state
-        .with_db(move |conn| {
+        .with_read_db(move |conn| {
             crate::ingest::get_document(conn, &doc_name)
                 .map_err(|e| HttpError::from_report(&e))?
                 .ok_or_else(|| {

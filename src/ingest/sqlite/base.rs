@@ -50,6 +50,65 @@ pub fn open_connection<P: AsRef<Path>>(db_path: P) -> Result<Connection, rusqlit
     Ok(db)
 }
 
+/// Opens a read-only SQLite connection tuned for concurrent WAL readers.
+pub fn open_read_only_connection<P: AsRef<Path>>(
+    db_path: P,
+) -> Result<Connection, rusqlite::Error> {
+    let flags =
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let db = Connection::open_with_flags(db_path, flags)?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    db.pragma_update(None, "query_only", "ON")?;
+    db.pragma_update(None, "cache_size", -64000)?;
+
+    Ok(db)
+}
+
+/// Creates a consistent, compacted online backup of `source_db` at `dest_path` using SQLite's
+/// `VACUUM INTO`. Safe to run while Gulfi is serving traffic in WAL mode.
+pub fn backup_database<P: AsRef<Path>, Q: AsRef<Path>>(
+    source_db: P,
+    dest_path: Q,
+    overwrite: bool,
+) -> Result<()> {
+    let source = source_db.as_ref();
+    let dest = dest_path.as_ref();
+
+    if !source.exists() {
+        bail!("Source database '{}' does not exist", source.display());
+    }
+
+    if dest.exists() {
+        if overwrite {
+            std::fs::remove_file(dest).wrap_err_with(|| {
+                format!("Failed to remove existing backup file '{}'", dest.display())
+            })?;
+        } else {
+            bail!(
+                "Backup destination '{}' already exists (pass --overwrite to replace it)",
+                dest.display()
+            );
+        }
+    }
+
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).wrap_err_with(|| {
+            format!("Failed to create backup directory '{}'", parent.display())
+        })?;
+    }
+
+    let dest_str = dest
+        .to_str()
+        .ok_or_else(|| eyre!("Backup destination path '{}' is not valid UTF-8", dest.display()))?;
+
+    let conn = open_connection(source)
+        .wrap_err_with(|| format!("Failed to open source database '{}'", source.display()))?;
+    conn.execute("VACUUM INTO ?1", [dest_str])
+        .wrap_err_with(|| format!("Failed to run VACUUM INTO '{}'", dest.display()))?;
+
+    Ok(())
+}
+
 pub fn setup_base_tables(conn: &Connection) -> Result<()> {
     ensure_catalog_table(conn)?;
 

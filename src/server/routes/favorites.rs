@@ -47,7 +47,7 @@ pub async fn favoritos(
     State(app): State<ServerState>,
 ) -> Result<Json<serde_json::Value>, HttpError> {
     let favoritos = app
-        .with_db(move |conn| {
+        .with_read_db(move |conn| {
             let doc_exists =
                 crate::ingest::document_exists(conn, &doc).map_err(|e| HttpError::from_report(&e))?;
 

@@ -1,5 +1,16 @@
-use axum::http::StatusCode;
+use axum::{extract::State, http::StatusCode};
 
-pub async fn health_check() -> StatusCode {
-    StatusCode::NO_CONTENT
+use crate::server::{into_http::HttpError, startup::ServerState};
+
+pub async fn health_check(State(app): State<ServerState>) -> StatusCode {
+    let ok = app
+        .with_read_db(|conn| {
+            conn.query_row("SELECT 1", [], |row| row.get::<_, i64>(0)).map_err(|e| {
+                HttpError::Internal { err: format!("Health check DB query failed: {e}") }
+            })
+        })
+        .await
+        .is_ok();
+
+    if ok { StatusCode::NO_CONTENT } else { StatusCode::SERVICE_UNAVAILABLE }
 }

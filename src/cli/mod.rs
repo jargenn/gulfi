@@ -105,6 +105,15 @@ pub enum Command {
     },
     /// Deletes a document and its tables from the SQLite database.
     Delete { document: String },
+    /// Creates a consistent online backup of the SQLite database using VACUUM INTO.
+    Backup {
+        /// Destination path for the compacted backup database file.
+        output: PathBuf,
+
+        /// Overwrite the destination file if it already exists.
+        #[arg(long, default_value = "false")]
+        overwrite: bool,
+    },
 }
 
 impl Cli {
