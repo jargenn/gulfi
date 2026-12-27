@@ -551,7 +551,7 @@ fn process_row_to_strings(row: &rusqlite::Row<'_>) -> Result<Vec<String>, rusqli
         .collect()
 }
 
-fn validate_and_canonicalize_constraints(
+pub fn validate_and_canonicalize_constraints(
     document: &Document,
     query: &mut Query,
 ) -> Result<(), HttpError> {

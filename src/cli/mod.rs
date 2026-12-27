@@ -9,6 +9,7 @@ pub use info::*;
 
 use crate::ingest::IngestStrategy;
 use crate::server::configuration::{LogFormat, Settings};
+use crate::types::SearchStrategy;
 use clap::{Parser, Subcommand, ValueEnum, crate_version};
 use eyre::Result;
 use std::{net::IpAddr, path::PathBuf};
@@ -42,7 +43,7 @@ pub struct Cli {
     pub command: Command,
 }
 
-#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
+#[derive(Subcommand, Clone, Debug, PartialEq)]
 pub enum Command {
     /// Starts the HTTP server.
     Serve {
@@ -109,6 +110,51 @@ pub enum Command {
         #[arg(long)]
         concurrency: Option<usize>,
     },
+    /// Searches an ingested dataset using FTS5 or hybrid (RRF) search.
+    Search {
+        /// Search query (supports quoted phrases and inline filters like "rust, city: Cordoba").
+        query: String,
+
+        /// Dataset/document name to search (optional if only one dataset exists in the database).
+        #[arg(short = 'd', long = "doc", visible_alias = "document")]
+        doc: Option<String>,
+
+        /// Search strategy: fts (default, local SQLite FTS5) or rrf (hybrid FTS5 + vector).
+        #[arg(short = 's', long, value_enum, default_value_t = CliSearchStrategy::Fts)]
+        strategy: CliSearchStrategy,
+
+        /// Filter expression using Gulfi operators (:, =, !=, >, >=, <, <=). Can be repeated.
+        #[arg(short = 'f', long = "filter")]
+        filters: Vec<String>,
+
+        /// Maximum number of results to return.
+        #[arg(short = 'n', long, default_value_t = 20, conflicts_with = "no_limit")]
+        limit: u64,
+
+        /// Return all matching results with no row limit.
+        #[arg(long, default_value = "false")]
+        no_limit: bool,
+
+        /// Output format: json (default) or jsonl (NDJSON).
+        #[arg(long, value_enum, default_value_t = SearchOutputFormat::Json)]
+        format: SearchOutputFormat,
+
+        /// Optional comma-separated list of columns to display.
+        #[arg(long, value_delimiter = ',')]
+        cols: Vec<String>,
+
+        /// Number of nearest vector neighbors to retrieve (rrf strategy).
+        #[arg(short = 'k', long = "neighbors", default_value_t = 100)]
+        k_neighbors: u64,
+
+        /// Weight assigned to FTS5 rank in RRF fusion (rrf strategy).
+        #[arg(long, default_value_t = 0.5)]
+        weight_fts: f32,
+
+        /// Weight assigned to semantic vector rank in RRF fusion (rrf strategy).
+        #[arg(long, default_value_t = 0.5)]
+        weight_semantic: f32,
+    },
     /// Deletes a document and its tables from the SQLite database.
     Delete { document: String },
     /// Creates a consistent online backup of the SQLite database using VACUUM INTO.
@@ -155,4 +201,26 @@ impl From<UpdateStrategy> for IngestStrategy {
             UpdateStrategy::All => IngestStrategy::All,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
+pub enum CliSearchStrategy {
+    Fts,
+    Rrf,
+}
+
+impl From<CliSearchStrategy> for SearchStrategy {
+    fn from(value: CliSearchStrategy) -> Self {
+        match value {
+            CliSearchStrategy::Fts => SearchStrategy::Fts,
+            CliSearchStrategy::Rrf => SearchStrategy::ReciprocalRankFusion,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
+pub enum SearchOutputFormat {
+    Json,
+    #[value(alias = "ndjson")]
+    Jsonl,
 }

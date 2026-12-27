@@ -4,12 +4,14 @@ use clap::{CommandFactory, Parser};
 use expect_test::{Expect, expect};
 use eyre::eyre;
 use gulfi::cli::{
-    Cli, CliError, Command, StartupInfo,
+    Cli, CliError, CliSearchStrategy, Command, SearchOutputFormat, StartupInfo,
     documents::{format_delete_not_found, format_delete_success},
     ingest::{format_event, format_summary},
     osc7501::{BlockedKind, ProgramStatus},
+    search::format_results,
 };
 use gulfi::ingest::{Document, Field, IngestEvent, IngestReport, SyncStatistics};
+use gulfi::server::search::SearchResult;
 
 fn check(actual: &(impl std::fmt::Display + ?Sized), expect: &Expect) {
     let actual = actual.to_string();
@@ -221,6 +223,121 @@ fn ingest_cli_search_fields_default_and_alias() {
         Command::Ingest { embed_cols, .. } => assert_eq!(embed_cols, vec!["title", "body"]),
         other => panic!("expected Ingest, got {other:?}"),
     }
+}
+
+#[test]
+fn search_cli_parsing_defaults_and_flags() {
+    let parsed_default = Cli::try_parse_from(["gulfi", "search", "rust"]).unwrap();
+    match parsed_default.command {
+        Command::Search {
+            query, doc, strategy, filters, limit, no_limit, format, cols, ..
+        } => {
+            assert_eq!(query, "rust");
+            assert_eq!(doc, None);
+            assert_eq!(strategy, CliSearchStrategy::Fts);
+            assert_eq!(filters, Vec::<String>::new());
+            assert_eq!(limit, 20);
+            assert!(!no_limit);
+            assert_eq!(format, SearchOutputFormat::Json);
+            assert_eq!(cols, Vec::<String>::new());
+        }
+        other => panic!("expected Search, got {other:?}"),
+    }
+
+    let parsed_flags = Cli::try_parse_from([
+        "gulfi",
+        "search",
+        "rust",
+        "-d",
+        "notes",
+        "-s",
+        "rrf",
+        "-f",
+        "city=Cordoba",
+        "-f",
+        "age>=30",
+        "-n",
+        "5",
+        "--format",
+        "jsonl",
+        "--cols",
+        "score,title",
+    ])
+    .unwrap();
+    match parsed_flags.command {
+        Command::Search { doc, strategy, filters, limit, no_limit, format, cols, .. } => {
+            assert_eq!(doc.as_deref(), Some("notes"));
+            assert_eq!(strategy, CliSearchStrategy::Rrf);
+            assert_eq!(filters, vec!["city=Cordoba", "age>=30"]);
+            assert_eq!(limit, 5);
+            assert!(!no_limit);
+            assert_eq!(format, SearchOutputFormat::Jsonl);
+            assert_eq!(cols, vec!["score", "title"]);
+        }
+        other => panic!("expected Search, got {other:?}"),
+    }
+
+    let parsed_ndjson =
+        Cli::try_parse_from(["gulfi", "search", "rust", "--format", "ndjson"]).unwrap();
+    match parsed_ndjson.command {
+        Command::Search { format, .. } => assert_eq!(format, SearchOutputFormat::Jsonl),
+        other => panic!("expected Search, got {other:?}"),
+    }
+
+    let parsed_no_limit = Cli::try_parse_from(["gulfi", "search", "rust", "--no-limit"]).unwrap();
+    match parsed_no_limit.command {
+        Command::Search { no_limit, .. } => assert!(no_limit),
+        other => panic!("expected Search, got {other:?}"),
+    }
+
+    assert!(Cli::try_parse_from(["gulfi", "search", "rust", "-n", "5", "--no-limit"]).is_err());
+}
+
+#[test]
+fn search_output_formatters() {
+    let result = SearchResult {
+        columns: vec![
+            "score".into(),
+            "title".into(),
+            "city".into(),
+            "input".into(),
+            "match_type".into(),
+        ],
+        rows: vec![
+            vec![
+                "1.500".into(),
+                "Rust Engineer".into(),
+                "Cordoba".into(),
+                "title: Rust Engineer".into(),
+                "fts".into(),
+            ],
+            vec![
+                "0.800".into(),
+                "SQLite\nDeveloper".into(),
+                "Mendoza".into(),
+                "title: SQLite Developer".into(),
+                "fts".into(),
+            ],
+        ],
+    };
+
+    // JSON hides synthetic `input` and `match_type` by default
+    let json_out = format_results(&result, SearchOutputFormat::Json, &[]).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+    assert_eq!(parsed.as_array().unwrap().len(), 2);
+    assert_eq!(parsed[0]["title"], "Rust Engineer");
+    assert!(parsed[0].get("input").is_none());
+    assert!(parsed[0].get("match_type").is_none());
+
+    // JSONL outputs one compact JSON object per line and respects --cols
+    let ndjson_out =
+        format_results(&result, SearchOutputFormat::Jsonl, &["title".into(), "city".into()])
+            .unwrap();
+    let lines: Vec<&str> = ndjson_out.lines().collect();
+    assert_eq!(lines.len(), 2);
+    let first_row: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(first_row["city"], "Cordoba");
+    assert!(first_row.get("score").is_none());
 }
 
 #[test]

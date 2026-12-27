@@ -8,7 +8,7 @@ Gulfi is a tool for doing hybrid search over arbitrary shaped CSV and JSON datas
 
 ## Why
 
-This project was built to solve the need of a client that add different datasets of different fields, many which are collected from free-response fields, and was tired of spending time normalizing or searching for the same keywords in different columns and was also in need of being freed from the limitations of searching for exact words, that's why I chosed vector search as an answer to it.
+This project was built to solve the need of a client that had different datasets with different fields, many which are collected from free-response fields, and was tired of spending time normalizing or searching for the same keywords in different columns. They were also in need of avoiding the limitations of searching for exact words, that's why I chosed vector search as an answer to it.
 
 ## Why not X
 
@@ -28,7 +28,7 @@ If you happen to have many datasets which are not so big together, it's a nice t
 | |  \/_   _| | |_ _
 | | __| | | | |  _| |
 | |_\ \ |_| | | | | |
- \____/\__,_|_|_| |_| 1.3.0
+ \____/\__,_|_|_| |_| 1.4.0
 
     @lauacosta/gulfi
 
@@ -38,6 +38,7 @@ Usage: gulfi [OPTIONS] <COMMAND>
 Commands:
   serve    Starts the HTTP server
   ingest   Dynamically ingests a CSV/JSON file or directory into SQLite
+  search   Searches an ingested dataset using FTS5 or hybrid (RRF) search
   delete   Deletes a document and its tables from the SQLite database
   backup   Creates a consistent online backup of the SQLite database using VACUUM INTO
   openapi  Exports Gulfi's `OpenAPI` 3.1 specification as JSON
@@ -51,7 +52,7 @@ Options:
   -V, --version             Print version
 ```
 
-The only interface right now to search using Gulfi is by launching the UI by running `gulfi serve --open`, which starts the HTTP server listening on the specified host and port in the config (placed by default on `XDG_CONFIG_HOME/gulfi/config.yml`) and loads the embedded Svelte UI.
+You can search datasets either directly from the CLI via `gulfi search` or through the embedded Svelte UI by running `gulfi serve --open`, which starts the HTTP server listening on the configured host and port (default config at `XDG_CONFIG_HOME/gulfi/config.yml`).
 
 From then on, ingesting arbirtrary files or folders can be done by running `gulfi ingest`:
 ```
@@ -73,8 +74,27 @@ Options:
   -h, --help                           Print help
 ```
 
-Ingesting and deleting datasets, creating a backup of the database and modifying the configuration also can be done via the UI.
+Searching ingested datasets from the CLI can be done with `gulfi search` (outputs JSON to stdout by default):
+```
+Usage: gulfi search [OPTIONS] <QUERY>
 
+Arguments:
+  <QUERY>  Search query (supports quoted phrases and inline filters like "rust, city: Cordoba")
+
+Options:
+  -c, --config <CONFIG>                Path to the configuration file (defaults to $`XDG_CONFIG_HOME/gulfi/config.yml`)
+  -d, --doc <DOC>                      Dataset/document name to search (optional if only one dataset exists in the database) [alias: --document]
+  -s, --strategy <STRATEGY>            Search strategy: fts (default, local SQLite FTS5) or rrf (hybrid FTS5 + vector) [default: fts] [possible values: fts, rrf]
+  -f, --filter <FILTERS>               Filter expression using Gulfi operators (:, =, !=, >, >=, <, <=). Can be repeated
+  -n, --limit <LIMIT>                  Maximum number of results to return [default: 20]
+      --no-limit                       Return all matching results with no row limit
+      --format <FORMAT>                Output format: json (default) or jsonl (NDJSON) [default: json] [possible values: json, jsonl]
+      --cols <COLS>                    Optional comma-separated list of columns to display
+  -k, --neighbors <K_NEIGHBORS>        Number of nearest vector neighbors to retrieve (rrf strategy) [default: 100]
+      --weight-fts <WEIGHT_FTS>        Weight assigned to FTS5 rank in RRF fusion (rrf strategy) [default: 0.5]
+      --weight-semantic <WEIGHT_SEMANTIC>  Weight assigned to semantic vector rank in RRF fusion (rrf strategy) [default: 0.5]
+  -h, --help                           Print help
+```
 
 ## Examples
 
@@ -84,6 +104,15 @@ gulfi ingest ./path/to/data.csv
 
 # Explicitly select searchable fields and build both FTS5 and vector indexes (requires an embedding_provider in config)
 gulfi ingest ./path/to/data.csv --search-fields title,body --strategy all
+
+# Search an ingested dataset from the CLI (FTS5, JSON to stdout, limit 20 by default)
+gulfi search "rust sqlite"
+
+# Run a hybrid FTS5 + vector search (RRF)
+gulfi search "rust sqlite" --strategy rrf
+
+# Filter, stream as JSONL, or remove the row limit
+gulfi search "rust" --doc data -f "city=Cordoba" --format jsonl --no-limit
 
 # Start the local server and open the embedded Web UI
 gulfi serve --open
@@ -112,46 +141,7 @@ Any YAML setting can be overridden via `GULFI_*` environment variables using `__
 
 On non-NixOS Linux servers, you can deploy the static `musl` binary (`nix build .#static` or find it on gitHub Releases) directly under `systemd` with `gulfi --config /etc/gulfi/config.yml serve --no-log-file --log-format json` and an `EnvironmentFile=` for secrets.
 
-I offer a typed NixOS module (`nixosModules.default` / `nixosModules.gulfi`) with systemd service:
-
-```nix
-# In your NixOS flake / configuration.nix:
-imports = [ inputs.gulfi.nixosModules.default ];
-
-services.gulfi = {
-  enable = true;
-  openFirewall = true;
-
-  # Inject secrets via EnvironmentFile (keeps secrets out of /nix/store):
-  #   GULFI_AUTH_SETTINGS__PASSWORD=...
-  #   GULFI_EMBEDDING_PROVIDER__AUTH_TOKEN=...
-  environmentFile = "/run/secrets/gulfi.env";
-
-  settings = {
-    app_settings = {
-      host = "0.0.0.0";
-      port = 443;
-      log_format = "json";
-    };
-    embedding_provider = {
-      model = "text-embedding-3-small";
-      chunk_size = 512;
-    };
-    tls_settings = {
-      cert_path = "/var/lib/acme/example.com/fullchain.pem";
-      key_path = "/var/lib/acme/example.com/key.pem";
-      redirect_http_port = 80;
-    };
-  };
-
-  # Optional periodic online SQLite backups via systemd timer
-  backup = {
-    enable = true;
-    interval = "daily";
-    keepDays = 14;
-  };
-};
-```
+For NixOS servers, I offer a typed NixOS module (`nixosModules.default` / `nixosModules.gulfi`) with systemd service, look at it in `nix/module.nix`.
 
 ## Build 
 

@@ -105,6 +105,35 @@ fn run_cli(mut cli: Cli) -> Result<(), CliError> {
 
             info!(elapsed_ms = start.elapsed().as_millis(), "Ingestion finished");
         }
+        Command::Search {
+            query,
+            doc,
+            strategy,
+            filters,
+            limit,
+            no_limit,
+            format,
+            cols,
+            k_neighbors,
+            weight_fts,
+            weight_semantic,
+        } => {
+            let db_path = cli.db.as_ref().expect("db file missing");
+            let options = gulfi::cli::search::SearchCliOptions {
+                query,
+                doc,
+                strategy: strategy.into(),
+                filters,
+                limit: if no_limit { None } else { Some(limit) },
+                format,
+                cols,
+                k_neighbors,
+                weight_fts,
+                weight_semantic,
+            };
+
+            gulfi::cli::search::handle(db_path, &options, &config.embedding_provider)?;
+        }
         Command::Backup { output, overwrite } => {
             let log_level = cli.loglevel.as_deref().unwrap_or(&config.app_settings.log_level);
             let subscriber = get_subscriber(

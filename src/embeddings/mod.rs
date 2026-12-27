@@ -51,6 +51,17 @@ impl EmbeddingClient {
         )
     }
 
+    /// Generates a single embedding vector synchronously (used by CLI `rrf` search).
+    pub fn embed_one(&self, text: &str, client: &Client, base_delay: u64) -> Result<Vec<f32>> {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (mut pairs, _) =
+            self.embed_vector(vec![0], vec![text.to_owned()], client, 0, base_delay, &tx)?;
+        pairs
+            .pop()
+            .map(|(_, emb)| emb)
+            .ok_or_else(|| eyre::eyre!("Embedding provider returned no vectors for query"))
+    }
+
     // https://community.openai.com/t/does-the-index-field-on-an-embedding-response-correlate-to-the-index-of-the-input-text-it-was-generated-from/526099
     pub fn embed_vector(
         &self,

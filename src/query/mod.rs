@@ -175,6 +175,24 @@ impl Query {
         Ok(())
     }
 
+    pub fn merge_constraint_exprs(&mut self, exprs: &[String]) -> Result<(), ParsingError> {
+        for expr in exprs {
+            let cleaned = clean_html(expr.clone());
+            if cleaned.trim().is_empty() {
+                continue;
+            }
+            if cleaned.chars().any(char::is_control) {
+                return Err(ParsingError::InvalidToken(cleaned));
+            }
+            let parsed = Self::parse_constraints(cleaned.trim())?;
+            let map = self.constraints.get_or_insert_with(BTreeMap::new);
+            for (k, vals) in parsed {
+                map.entry(k).or_default().extend(vals);
+            }
+        }
+        Ok(())
+    }
+
     fn split_query_and_constraints(input: &str) -> Result<(String, Option<&str>), ParsingError> {
         if let Some(comma_idx) = find_unquoted_comma(input) {
             let left = &input[..comma_idx];
