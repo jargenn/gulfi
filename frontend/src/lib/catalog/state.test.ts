@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { DocumentSummary } from "../types";
+import type { DocumentSummary } from "../api/types";
 import { activeDocument, formatBytes, indexModeLabel, initCatalog, updateCatalog } from "./state";
 
 const makeDoc = (name: string, fts_count: number, vec_count: number): DocumentSummary => ({

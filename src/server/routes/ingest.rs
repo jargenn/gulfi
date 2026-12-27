@@ -222,9 +222,9 @@ pub async fn ingest_document(
     Ok((StatusCode::CREATED, Json(report)))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum IngestStreamEvent {
+pub enum IngestStreamEvent {
     FileProcessed { name: String, rows: usize, elapsed_ms: u128 },
     FtsStarted { doc_name: String },
     FtsCompleted { doc_name: String, rows: usize, elapsed_ms: u128 },

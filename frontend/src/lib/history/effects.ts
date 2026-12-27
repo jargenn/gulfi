@@ -1,21 +1,18 @@
 import { get } from "svelte/store";
 import { selectedDocument } from "../../stores";
-import { formatThrownError, readResponseError } from "../errors/format";
+import { api, formatFetchError } from "../api/client";
+import { formatThrownError } from "../errors/format";
 import { type Cleanup, createRuntime, type Dispatch } from "../tea/runtime";
-import type { History } from "../types";
 import {
   type FloatingHistoryCmd,
   type FloatingHistoryMsg,
   type HistoryCmd,
   type HistoryMsg,
-  type HistorySummaryItem,
   initFloatingHistory,
   initHistory,
   updateFloatingHistory,
   updateHistory,
 } from "./state";
-
-const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
 function executeHistoryCmd(cmd: HistoryCmd, dispatch: Dispatch<HistoryMsg>): Cleanup | void {
   switch (cmd.type) {
@@ -23,19 +20,18 @@ function executeHistoryCmd(cmd: HistoryCmd, dispatch: Dispatch<HistoryMsg>): Cle
       const controller = new AbortController();
       void (async () => {
         try {
-          const response = await fetch(
-            `${apiUrl}/api/${encodeURIComponent(cmd.doc)}/history-full`,
-            { signal: controller.signal },
-          );
-          if (!response.ok) {
+          const { data, error, response } = await api.GET("/api/{doc}/history-full", {
+            params: { path: { doc: cmd.doc } },
+            signal: controller.signal,
+          });
+          if (!response.ok || !data) {
             dispatch({
               type: "LOAD_FAILED",
-              error: await readResponseError(response, "fetch_history"),
+              error: await formatFetchError(error, response, "fetch_history"),
             });
             return;
           }
-          const items: History[] = await response.json();
-          dispatch({ type: "LOAD_SUCCEEDED", items });
+          dispatch({ type: "LOAD_SUCCEEDED", items: data });
         } catch (err) {
           if (controller.signal.aborted) return;
           dispatch({
@@ -51,14 +47,17 @@ function executeHistoryCmd(cmd: HistoryCmd, dispatch: Dispatch<HistoryMsg>): Cle
       const controller = new AbortController();
       void (async () => {
         try {
-          const response = await fetch(
-            `${apiUrl}/api/${encodeURIComponent(cmd.doc)}/history?id=${encodeURIComponent(String(cmd.id))}&query=${encodeURIComponent(cmd.query)}`,
-            { method: "DELETE", signal: controller.signal },
-          );
+          const { error, response } = await api.DELETE("/api/{doc}/history", {
+            params: {
+              path: { doc: cmd.doc },
+              query: { id: cmd.id, query: cmd.query },
+            },
+            signal: controller.signal,
+          });
           if (!response.ok) {
             dispatch({
               type: "DELETE_FAILED",
-              error: await readResponseError(response, "delete_history"),
+              error: await formatFetchError(error, response, "delete_history"),
             });
             return;
           }
@@ -116,18 +115,18 @@ export function createFloatingHistoryRuntime(
         const controller = new AbortController();
         void (async () => {
           try {
-            const response = await fetch(`${apiUrl}/api/${encodeURIComponent(cmd.doc)}/history`, {
+            const { data, error, response } = await api.GET("/api/{doc}/history", {
+              params: { path: { doc: cmd.doc } },
               signal: controller.signal,
             });
-            if (!response.ok) {
+            if (!response.ok || !data) {
               dispatch({
                 type: "LOAD_FAILED",
-                error: await readResponseError(response, "fetch_history"),
+                error: await formatFetchError(error, response, "fetch_history"),
               });
               return;
             }
-            const items: HistorySummaryItem[] = await response.json();
-            dispatch({ type: "LOAD_SUCCEEDED", items });
+            dispatch({ type: "LOAD_SUCCEEDED", items: data });
           } catch (err) {
             if (controller.signal.aborted) return;
             dispatch({
@@ -143,14 +142,17 @@ export function createFloatingHistoryRuntime(
         const controller = new AbortController();
         void (async () => {
           try {
-            const response = await fetch(
-              `${apiUrl}/api/${encodeURIComponent(cmd.doc)}/history?id=${encodeURIComponent(String(cmd.id))}&query=${encodeURIComponent(cmd.query)}`,
-              { method: "DELETE", signal: controller.signal },
-            );
+            const { error, response } = await api.DELETE("/api/{doc}/history", {
+              params: {
+                path: { doc: cmd.doc },
+                query: { id: cmd.id, query: cmd.query },
+              },
+              signal: controller.signal,
+            });
             if (!response.ok) {
               dispatch({
                 type: "DELETE_FAILED",
-                error: await readResponseError(response, "delete_history"),
+                error: await formatFetchError(error, response, "delete_history"),
               });
               return;
             }

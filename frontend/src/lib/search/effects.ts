@@ -1,6 +1,7 @@
 import { get } from "svelte/store";
+import { api, formatFetchError } from "../api/client";
 import { activeDocumentStore } from "../catalog/effects";
-import { formatThrownError, readResponseError } from "../errors/format";
+import { formatThrownError } from "../errors/format";
 import { type Cleanup, createRuntime, type Dispatch } from "../tea/runtime";
 import {
   initSearch,
@@ -9,8 +10,6 @@ import {
   type SearchMsg,
   updateSearch,
 } from "./state";
-
-const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
 type SearchRuntime = ReturnType<typeof createRuntime<SearchModel, SearchMsg, SearchCmd>>;
 
@@ -32,21 +31,21 @@ function executeSearchCmd(cmd: SearchCmd, dispatch: Dispatch<SearchMsg>): Cleanu
       activeController = controller;
       void (async () => {
         try {
-          const response = await fetch(`${apiUrl}/api/search?${cmd.params.toString()}`, {
+          const { data, error, response } = await api.GET("/api/search", {
+            params: { query: cmd.params },
             signal: controller.signal,
           });
-          if (!response.ok) {
+          if (!response.ok || !data) {
             dispatch({
               type: "SEARCH_FAILED",
-              error: await readResponseError(response, "search"),
+              error: await formatFetchError(error, response, "search"),
             });
             return;
           }
-          const data: { columns?: string[]; rows?: string[][] } = await response.json();
           dispatch({
             type: "SEARCH_SUCCEEDED",
-            columns: data.columns ?? [],
-            rows: data.rows ?? [],
+            columns: data.columns,
+            rows: data.rows,
           });
         } catch (err) {
           if (controller.signal.aborted) return;
@@ -90,20 +89,19 @@ function executeSearchCmd(cmd: SearchCmd, dispatch: Dispatch<SearchMsg>): Cleanu
       const controller = new AbortController();
       void (async () => {
         try {
-          const response = await fetch(`${apiUrl}/api/${encodeURIComponent(cmd.doc)}/favorites`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+          const { error, response } = await api.POST("/api/{doc}/favorites", {
+            params: { path: { doc: cmd.doc } },
+            body: {
               nombre: cmd.nombre,
               data: cmd.data,
               busquedas: cmd.busquedas,
-            }),
+            },
             signal: controller.signal,
           });
           if (!response.ok) {
             dispatch({
               type: "SAVE_FAVORITE_FAILED",
-              error: await readResponseError(response, "save_favorite"),
+              error: await formatFetchError(error, response, "save_favorite"),
             });
             return;
           }

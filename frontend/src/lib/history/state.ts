@@ -1,10 +1,7 @@
+import type { History, HistorySummaryItem } from "../api/types";
 import { noCmd, type UpdateResult, withCmd } from "../tea/runtime";
-import type { History } from "../types";
 
-export interface HistorySummaryItem {
-  id: number;
-  query: string;
-}
+export type { History, HistorySummaryItem };
 
 export interface HistoryModel {
   doc: string | null;

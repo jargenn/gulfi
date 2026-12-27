@@ -19,10 +19,10 @@ check:
 test:
     cargo nextest r --locked --all-features --all-targets --profile ci
 
-test-ui:
+test-ui: api-client
     pnpm --dir frontend exec vp test run
 
-check-ui:
+check-ui: api-client
     pnpm --dir frontend run check
     pnpm --dir frontend run typecheck
 
@@ -73,6 +73,10 @@ nix-build-static:
 # Regenerate docs/openapi.json from the compiled server routes
 openapi:
     cargo run --bin gulfi -- openapi --output docs/openapi.json
+
+# Generate TypeScript API schema types from docs/openapi.json
+api-client:
+    pnpm --dir frontend run generate:api
 
 # Launch the interactive Tracey spec dashboard
 tracey *args:

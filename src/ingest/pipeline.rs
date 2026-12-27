@@ -16,7 +16,7 @@ use crate::ingest::sqlite::{
     setup_sqlite, update_fts_data, update_vec_data, upsert_document,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum IngestStrategy {
     None,

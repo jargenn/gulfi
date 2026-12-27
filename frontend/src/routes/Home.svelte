@@ -16,7 +16,7 @@ import {
 	pageRows,
 	totalPages,
 } from "../lib/search/state";
-import type { SearchStrategy } from "../lib/types";
+import type { SearchStrategy } from "../lib/api/types";
 
 const { model, dispatch, destroy } = createSearchRuntime();
 onDestroy(destroy);

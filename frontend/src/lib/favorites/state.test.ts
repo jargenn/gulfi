@@ -7,6 +7,7 @@ const sampleFav: FavoriteItem = {
   data: "[alice@example.com, bob@example.com]",
   fecha: "2026-12-20",
   busquedas: [["rust", "Fts"]],
+  detalles: [],
 };
 
 describe("favorites TEA update", () => {

@@ -1,82 +1,27 @@
+import type {
+  ColumnProfile,
+  ColumnType,
+  FileSchemaPreview,
+  IngestPreview,
+  IngestReport,
+  IngestStrategy,
+  IngestStreamEvent,
+  SchemaProfile,
+  SyncStatistics,
+} from "../api/types";
 import { noCmd, type UpdateResult, withCmd } from "../tea/runtime";
 
-export type ColumnType = "integer" | "real" | "boolean" | "date" | "text";
-
-export interface ColumnProfile {
-  raw_name: string;
-  name: string;
-  col_type: ColumnType;
-  non_null_count: number;
-  distinct_count: number;
-  avg_chars: number;
-  avg_words: number;
-  samples: string[];
-  suggested_embed: boolean;
-  suggested_unique: boolean;
-}
-
-export interface SchemaProfile {
-  sampled_rows: number;
-  columns: ColumnProfile[];
-}
-
-export interface FileSchemaPreview {
-  filename: string;
-  filetype: "csv" | "json" | "jsonl";
-  sampled_rows: number;
-  columns: ColumnProfile[];
-}
-
-export interface IngestPreview {
-  suggested_name: string;
-  files: number;
-  profile: SchemaProfile;
-  file_profiles: FileSchemaPreview[];
-  schemas_differ: boolean;
-}
-
-export type IngestStrategy = "none" | "fts" | "vector" | "all";
-
-export interface SyncStatistics {
-  total_inserted: number;
-  average: number;
-  time_elapsed: number;
-  failed_chunks?: number;
-  errors?: string[];
-}
-
-export interface IngestReport {
-  document: {
-    name: string;
-  };
-  files_processed: number;
-  rows_inserted: number;
-  fts_synced: number | null;
-  vec_stats: SyncStatistics | null;
-  elapsed_ms: number;
-}
-
-export type IngestStreamEvent =
-  | { type: "file_processed"; name: string; rows: number; elapsed_ms: number }
-  | { type: "fts_started"; doc_name: string }
-  | { type: "fts_completed"; doc_name: string; rows: number; elapsed_ms: number }
-  | {
-      type: "vec_started";
-      doc_name: string;
-      total_rows: number;
-      chunks: number;
-      chunk_size: number;
-    }
-  | { type: "vec_chunk_completed"; chunk_id: number; elapsed_ms: number }
-  | {
-      type: "vec_rate_limit";
-      chunk_id: number;
-      attempt: number;
-      max_attempts: number;
-    }
-  | { type: "vec_chunk_error"; chunk_id: number; message: string }
-  | { type: "done"; report: IngestReport }
-  | { type: "error"; code?: string; err?: string };
+export type {
+  ColumnProfile,
+  ColumnType,
+  FileSchemaPreview,
+  IngestPreview,
+  IngestReport,
+  IngestStrategy,
+  IngestStreamEvent,
+  SchemaProfile,
+  SyncStatistics,
+};
 
 export type IngestProgressStage = "uploading" | "files" | "fts" | "embeddings";
 

@@ -80,7 +80,7 @@ const samplePreview: IngestPreview = {
 };
 
 const sampleReport: IngestReport = {
-  document: { name: "articles" },
+  document: { name: "articles", fields: [] },
   files_processed: 1,
   rows_inserted: 2,
   fts_synced: 2,

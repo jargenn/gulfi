@@ -1,10 +1,9 @@
 import { get } from "svelte/store";
 import { selectedDocument } from "../../stores";
-import { formatThrownError, readResponseError } from "../errors/format";
+import { api, formatFetchError } from "../api/client";
+import { formatThrownError } from "../errors/format";
 import { type Cleanup, createRuntime, type Dispatch } from "../tea/runtime";
 import { type FavoriteItem, type FavoritesCmd, type FavoritesMsg, init, update } from "./state";
-
-const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
 function executeFavoritesCmd(cmd: FavoritesCmd, dispatch: Dispatch<FavoritesMsg>): Cleanup | void {
   switch (cmd.type) {
@@ -12,21 +11,20 @@ function executeFavoritesCmd(cmd: FavoritesCmd, dispatch: Dispatch<FavoritesMsg>
       const controller = new AbortController();
       void (async () => {
         try {
-          const response = await fetch(`${apiUrl}/api/${encodeURIComponent(cmd.doc)}/favorites`, {
+          const { data, error, response } = await api.GET("/api/{doc}/favorites", {
+            params: { path: { doc: cmd.doc } },
             signal: controller.signal,
           });
-          if (!response.ok) {
+          if (!response.ok || !data) {
             dispatch({
               type: "LOAD_FAILED",
-              error: await readResponseError(response, "fetch_favorites"),
+              error: await formatFetchError(error, response, "fetch_favorites"),
             });
             return;
           }
-          const payload: { favoritos?: FavoriteItem[]; favorites?: FavoriteItem[] } =
-            await response.json();
           dispatch({
             type: "LOAD_SUCCEEDED",
-            items: payload.favoritos ?? payload.favorites ?? [],
+            items: data.favoritos as FavoriteItem[],
           });
         } catch (err) {
           if (controller.signal.aborted) return;
@@ -43,14 +41,17 @@ function executeFavoritesCmd(cmd: FavoritesCmd, dispatch: Dispatch<FavoritesMsg>
       const controller = new AbortController();
       void (async () => {
         try {
-          const response = await fetch(
-            `${apiUrl}/api/${encodeURIComponent(cmd.doc)}/favorites?nombre=${encodeURIComponent(cmd.nombre)}`,
-            { method: "DELETE", signal: controller.signal },
-          );
+          const { error, response } = await api.DELETE("/api/{doc}/favorites", {
+            params: {
+              path: { doc: cmd.doc },
+              query: { nombre: cmd.nombre },
+            },
+            signal: controller.signal,
+          });
           if (!response.ok) {
             dispatch({
               type: "DELETE_FAILED",
-              error: await readResponseError(response, "delete_favorite"),
+              error: await formatFetchError(error, response, "delete_favorite"),
             });
             return;
           }

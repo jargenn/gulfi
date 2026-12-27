@@ -1,34 +1,7 @@
+import type { RuntimeConfig, UpdateConfigPayload, UpdateConfigResponse } from "../api/types";
 import { noCmd, type UpdateResult, withCmd } from "../tea/runtime";
 
-export interface RuntimeConfig {
-  runtime: {
-    version: string;
-    sqlite_version: string;
-    vector_engine: string;
-    config_path?: string;
-  };
-  application: {
-    name: string;
-    host: string;
-    port: number;
-    log_level: string;
-    log_file?: string;
-    open_browser: boolean;
-  };
-  database: {
-    path: string;
-  };
-  embedding_provider: {
-    endpoint_url: string;
-    model: string;
-    auth_configured: boolean;
-    dimensions: number;
-    encoding_format: string;
-    chunk_size: number;
-    concurrency: number;
-    base_delay_secs: number;
-  };
-}
+export type { RuntimeConfig, UpdateConfigPayload, UpdateConfigResponse };
 
 export interface ConfigDraft {
   name: string;
@@ -47,36 +20,6 @@ export interface ConfigDraft {
   chunk_size: string;
   concurrency: string;
   base_delay_secs: string;
-}
-
-export interface UpdateConfigPayload {
-  application: {
-    name: string;
-    host: string;
-    port: number;
-    log_level: string;
-    log_file: string | null;
-    open_browser: boolean;
-  };
-  database: {
-    path: string;
-  };
-  embedding_provider: {
-    endpoint_url: string;
-    model: string;
-    auth_token: string | null;
-    clear_auth_token: boolean;
-    dimensions: number | null;
-    encoding_format: string | null;
-    chunk_size: number;
-    concurrency: number;
-    base_delay_secs: number;
-  };
-}
-
-export interface UpdateConfigResponse {
-  config: RuntimeConfig;
-  restart_required: boolean;
 }
 
 export interface ConfigModel {

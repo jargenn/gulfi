@@ -22,6 +22,8 @@ pub struct ApiErrorResponse {
     pub date: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub msg: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params: Option<serde_json::Value>,
 }
 
 pub type SearchResult = Result<Response, HttpError>;

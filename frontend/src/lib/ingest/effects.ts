@@ -1,18 +1,16 @@
+import { api, formatFetchError } from "../api/client";
 import { refreshCatalog, selectDocument } from "../catalog/effects";
-import { formatApiError, formatThrownError, readResponseError } from "../errors/format";
+import { formatApiError, formatThrownError } from "../errors/format";
 import { type Cleanup, createRuntime, type Dispatch } from "../tea/runtime";
 import {
   buildIngestFormData,
   buildPreviewFormData,
   type IngestCmd,
   type IngestMsg,
-  type IngestPreview,
   type IngestStreamEvent,
   init,
   update,
 } from "./state";
-
-const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
 function executeIngestCmd(cmd: IngestCmd, dispatch: Dispatch<IngestMsg>): Cleanup | void {
   switch (cmd.type) {
@@ -20,20 +18,21 @@ function executeIngestCmd(cmd: IngestCmd, dispatch: Dispatch<IngestMsg>): Cleanu
       const controller = new AbortController();
       void (async () => {
         try {
-          const response = await fetch(`${apiUrl}/api/ingest/preview`, {
-            method: "POST",
-            body: buildPreviewFormData(cmd.files, cmd.folderName),
+          const { data, error, response } = await api.POST("/api/ingest/preview", {
+            body: {} as never,
+            bodySerializer: () => buildPreviewFormData(cmd.files, cmd.folderName),
             signal: controller.signal,
           });
 
-          if (!response.ok) {
-            const error = await readResponseError(response, "preview_files");
-            dispatch({ type: "PREVIEW_FAILED", error });
+          if (!response.ok || !data) {
+            dispatch({
+              type: "PREVIEW_FAILED",
+              error: await formatFetchError(error, response, "preview_files"),
+            });
             return;
           }
 
-          const preview: IngestPreview = await response.json();
-          dispatch({ type: "PREVIEW_SUCCEEDED", preview });
+          dispatch({ type: "PREVIEW_SUCCEEDED", preview: data });
         } catch (err) {
           if (controller.signal.aborted) return;
           dispatch({
@@ -50,19 +49,22 @@ function executeIngestCmd(cmd: IngestCmd, dispatch: Dispatch<IngestMsg>): Cleanu
 
       void (async () => {
         try {
-          const response = await fetch(`${apiUrl}/api/ingest/stream`, {
-            method: "POST",
-            body: buildIngestFormData(cmd.payload),
+          const { data, error, response } = await api.POST("/api/ingest/stream", {
+            body: {} as never,
+            bodySerializer: () => buildIngestFormData(cmd.payload),
+            parseAs: "stream",
             signal: controller.signal,
           });
 
           if (!response.ok) {
-            const error = await readResponseError(response, "ingest_dataset");
-            dispatch({ type: "SUBMIT_FAILED", error });
+            dispatch({
+              type: "SUBMIT_FAILED",
+              error: await formatFetchError(error, response, "ingest_dataset"),
+            });
             return;
           }
 
-          if (!response.body) {
+          if (!data) {
             dispatch({
               type: "SUBMIT_FAILED",
               error: formatApiError(null, "ingest_dataset"),
@@ -70,7 +72,7 @@ function executeIngestCmd(cmd: IngestCmd, dispatch: Dispatch<IngestMsg>): Cleanu
             return;
           }
 
-          const reader = response.body.getReader();
+          const reader = data.getReader();
           const decoder = new TextDecoder();
           let buffer = "";
           let finished = false;

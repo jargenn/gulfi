@@ -5,15 +5,15 @@ use utoipa::{
 
 use crate::ingest::{
     ColumnProfile, ColumnType, Document, DocumentSummary, Field, Filetype, IngestReport,
-    SchemaProfile, SyncStatistics,
+    IngestStrategy, SchemaProfile, SyncStatistics,
 };
 use crate::server::{
     into_http::ApiErrorResponse,
     routes::{
         ApplicationConfigView, AuthConfigView, AuthStatusResponse, Busquedas, DatabaseConfigView,
         EmbeddingProviderConfigView, FavParams, FavoriteSearchDetail, FavoritesListResponse,
-        FileSchemaPreview, IngestMultipartForm, IngestPreview, LoginRequest, Resultados,
-        RuntimeConfig, RuntimeInfoView, TlsConfigView, UpdateApplicationConfig,
+        FileSchemaPreview, IngestMultipartForm, IngestPreview, IngestStreamEvent, LoginRequest,
+        Resultados, RuntimeConfig, RuntimeInfoView, TlsConfigView, UpdateApplicationConfig,
         UpdateConfigRequest, UpdateConfigResponse, UpdateDatabaseConfig,
         UpdateEmbeddingProviderConfig,
     },
@@ -98,6 +98,8 @@ impl Modify for SecurityAddon {
         FileSchemaPreview,
         IngestPreview,
         IngestMultipartForm,
+        IngestStrategy,
+        IngestStreamEvent,
         SyncStatistics,
         IngestReport,
         HistorialView,

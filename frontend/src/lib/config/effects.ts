@@ -1,15 +1,7 @@
-import { formatThrownError, readResponseError } from "../errors/format";
+import { api, formatFetchError } from "../api/client";
+import { formatThrownError } from "../errors/format";
 import { type Cleanup, createRuntime, type Dispatch } from "../tea/runtime";
-import {
-  type ConfigCmd,
-  type ConfigMsg,
-  initConfig,
-  type RuntimeConfig,
-  type UpdateConfigResponse,
-  updateConfig,
-} from "./state";
-
-const apiUrl = import.meta.env.VITE_API_URL ?? "";
+import { type ConfigCmd, type ConfigMsg, initConfig, updateConfig } from "./state";
 
 function executeConfigCmd(cmd: ConfigCmd, dispatch: Dispatch<ConfigMsg>): Cleanup | void {
   switch (cmd.type) {
@@ -17,18 +9,17 @@ function executeConfigCmd(cmd: ConfigCmd, dispatch: Dispatch<ConfigMsg>): Cleanu
       const controller = new AbortController();
       void (async () => {
         try {
-          const response = await fetch(`${apiUrl}/api/config`, {
+          const { data, error, response } = await api.GET("/api/config", {
             signal: controller.signal,
           });
-          if (!response.ok) {
+          if (!response.ok || !data) {
             dispatch({
               type: "LOAD_FAILED",
-              error: await readResponseError(response, "fetch_config"),
+              error: await formatFetchError(error, response, "fetch_config"),
             });
             return;
           }
-          const config: RuntimeConfig = await response.json();
-          dispatch({ type: "LOAD_SUCCEEDED", config });
+          dispatch({ type: "LOAD_SUCCEEDED", config: data });
         } catch (err) {
           if (controller.signal.aborted) return;
           dispatch({
@@ -44,21 +35,18 @@ function executeConfigCmd(cmd: ConfigCmd, dispatch: Dispatch<ConfigMsg>): Cleanu
       const controller = new AbortController();
       void (async () => {
         try {
-          const response = await fetch(`${apiUrl}/api/config`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(cmd.payload),
+          const { data, error, response } = await api.PUT("/api/config", {
+            body: cmd.payload,
             signal: controller.signal,
           });
-          if (!response.ok) {
+          if (!response.ok || !data) {
             dispatch({
               type: "SAVE_FAILED",
-              error: await readResponseError(response, "save_config"),
+              error: await formatFetchError(error, response, "save_config"),
             });
             return;
           }
-          const result: UpdateConfigResponse = await response.json();
-          dispatch({ type: "SAVE_SUCCEEDED", response: result });
+          dispatch({ type: "SAVE_SUCCEEDED", response: data });
         } catch (err) {
           if (controller.signal.aborted) return;
           dispatch({
@@ -74,19 +62,17 @@ function executeConfigCmd(cmd: ConfigCmd, dispatch: Dispatch<ConfigMsg>): Cleanu
       const controller = new AbortController();
       void (async () => {
         try {
-          const response = await fetch(`${apiUrl}/api/config/reset`, {
-            method: "POST",
+          const { data, error, response } = await api.POST("/api/config/reset", {
             signal: controller.signal,
           });
-          if (!response.ok) {
+          if (!response.ok || !data) {
             dispatch({
               type: "RESET_FAILED",
-              error: await readResponseError(response, "reset_config"),
+              error: await formatFetchError(error, response, "reset_config"),
             });
             return;
           }
-          const result: UpdateConfigResponse = await response.json();
-          dispatch({ type: "RESET_SUCCEEDED", response: result });
+          dispatch({ type: "RESET_SUCCEEDED", response: data });
         } catch (err) {
           if (controller.signal.aborted) return;
           dispatch({

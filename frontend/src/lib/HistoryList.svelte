@@ -1,7 +1,7 @@
 <script lang="ts">
 import Empty from "./Empty.svelte";
 import { buildHistorySearchUrl } from "./history/state";
-import type { History } from "./types";
+import type { History } from "./api/types";
 import { getBgColor } from "./utils";
 
 let {

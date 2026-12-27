@@ -1,9 +1,7 @@
+import type { AuthStatus } from "../api/types";
 import { noCmd, type UpdateResult, withCmd } from "../tea/runtime";
 
-export interface AuthStatus {
-  enabled: boolean;
-  authenticated: boolean;
-}
+export type { AuthStatus };
 
 export interface AuthModel {
   checked: boolean;

@@ -4,17 +4,21 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "generate:api": "openapi-typescript ../docs/openapi.json -o src/lib/api/schema.d.ts",
     "dev": "vp dev",
+    "prebuild": "pnpm run generate:api",
     "build": "vp build",
     "preview": "vp preview",
     "check": "vp check",
     "typecheck": "tsrs -p jsconfig.json --noEmit"
   },
   "dependencies": {
-    "@dvcol/svelte-simple-router": "^1.11.0"
+    "@dvcol/svelte-simple-router": "^1.11.0",
+    "openapi-fetch": "^0.17.0"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "openapi-typescript": "^7.13.0",
     "svelte": "^5.46.4",
     "tsrs": "7.1.0-rc.5",
     "vite-plus": "^1.11.1"

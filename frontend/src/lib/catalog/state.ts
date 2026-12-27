@@ -1,5 +1,5 @@
+import type { DocumentSummary } from "../api/types";
 import { noCmd, type UpdateResult, withCmd } from "../tea/runtime";
-import type { DocumentSummary } from "../types";
 
 export interface CatalogModel {
   documents: DocumentSummary[];

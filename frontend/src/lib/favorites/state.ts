@@ -1,22 +1,7 @@
+import type { FavoriteItem, FavoriteSearchDetail } from "../api/types";
 import { noCmd, type UpdateResult, withCmd } from "../tea/runtime";
 
-export interface FavoriteSearchDetail {
-  query: string;
-  filters?: string | null;
-  strategy: string;
-  peso_fts: number;
-  peso_semantic: number;
-  neighbors: number;
-}
-
-export interface FavoriteItem {
-  id: number;
-  nombre: string;
-  data: string;
-  fecha: string;
-  busquedas: [string, string][];
-  detalles?: FavoriteSearchDetail[];
-}
+export type { FavoriteItem, FavoriteSearchDetail };
 
 export interface FavoritesModel {
   doc: string | null;

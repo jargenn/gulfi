@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { History } from "../types";
+import type { History } from "../api/types";
 import {
   buildHistorySearchUrl,
   initFloatingHistory,

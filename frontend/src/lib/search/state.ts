@@ -1,5 +1,7 @@
+import type { SearchQueryParams, SearchSource, SearchStrategy } from "../api/types";
 import { noCmd, type UpdateResult, withCmd } from "../tea/runtime";
-import type { SearchStrategy } from "../types";
+
+export type { SearchQueryParams, SearchSource };
 
 export const PAGE_SIZE = 10;
 export const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
@@ -12,14 +14,6 @@ const DEFAULT_HIDDEN_COLUMNS = new Set([
   "fts_score",
   "match_type",
 ]);
-
-export interface SearchSource {
-  query: string;
-  strategy: SearchStrategy;
-  peso_fts: number;
-  peso_semantic: number;
-  neighbors: number;
-}
 
 export interface SavedSearchSelection {
   query: string;
@@ -108,7 +102,7 @@ export type SearchMsg =
   | { type: "SAVE_FAVORITE_FAILED"; error: string };
 
 export type SearchCmd =
-  | { type: "FETCH_SEARCH"; params: URLSearchParams }
+  | { type: "FETCH_SEARCH"; params: SearchQueryParams }
   | { type: "CANCEL_SEARCH" }
   | { type: "FOCUS_SEARCH_INPUT" }
   | { type: "DOWNLOAD_CSV"; csv: string; filename: string }
@@ -331,19 +325,18 @@ export function buildExportSelection(model: SearchModel): ExportSelection {
   };
 }
 
-export function buildSearchParams(model: SearchModel): URLSearchParams {
-  const params = new URLSearchParams();
-  params.append("query", model.query);
-  params.append("strategy", model.strategy);
-  if (model.doc) {
-    params.append("document", model.doc);
-  }
-  params.append("k", model.k.toString());
+export function buildSearchParams(model: SearchModel): SearchQueryParams {
+  const params: SearchQueryParams = {
+    query: model.query,
+    document: model.doc ?? "",
+    strategy: model.strategy,
+    peso_fts: model.pesoFts,
+    peso_semantic: model.pesoSemantic,
+    k: model.k,
+  };
   if (model.limit !== null && Number.isFinite(model.limit) && model.limit > 0) {
-    params.append("limit", Math.floor(model.limit).toString());
+    params.limit = Math.floor(model.limit);
   }
-  params.append("peso_fts", model.pesoFts.toString());
-  params.append("peso_semantic", model.pesoSemantic.toString());
   return params;
 }
 

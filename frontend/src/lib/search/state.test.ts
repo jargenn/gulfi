@@ -298,15 +298,15 @@ describe("search TEA update", () => {
   it("includes voluntary result limit in search query params when set", () => {
     let [model] = initSearch("candidates");
     [model] = updateSearch(model, { type: "SET_QUERY", query: "rust" });
-    expect(buildSearchParams(model).get("limit")).toBeNull();
+    expect(buildSearchParams(model).limit).toBeUndefined();
 
     [model] = updateSearch(model, { type: "SET_LIMIT", limit: 25 });
     expect(model.limit).toBe(25);
-    expect(buildSearchParams(model).get("limit")).toBe("25");
+    expect(buildSearchParams(model).limit).toBe(25);
 
     [model] = updateSearch(model, { type: "SET_LIMIT", limit: null });
     expect(model.limit).toBeNull();
-    expect(buildSearchParams(model).get("limit")).toBeNull();
+    expect(buildSearchParams(model).limit).toBeUndefined();
   });
 
   it("supports changing page size and resets page to 0", () => {

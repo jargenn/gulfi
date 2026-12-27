@@ -32,4 +32,12 @@ fn openapi_spec_contains_expected_paths_and_security_schemes() {
     let schemes = doc["components"]["securitySchemes"].as_object().expect("securitySchemes object");
     assert!(schemes.contains_key("cookie_auth"));
     assert!(schemes.contains_key("bearer_auth"));
+
+    let component_schemas = doc["components"]["schemas"].as_object().expect("schemas object");
+    for expected in ["IngestStrategy", "IngestStreamEvent", "ApiErrorResponse"] {
+        assert!(
+            component_schemas.contains_key(expected),
+            "missing expected OpenAPI schema: {expected}"
+        );
+    }
 }

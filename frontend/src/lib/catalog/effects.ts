@@ -1,8 +1,8 @@
 import { derived, get } from "svelte/store";
 import { selectedDocument } from "../../stores";
-import { formatThrownError, readResponseError } from "../errors/format";
+import { api, formatFetchError } from "../api/client";
+import { formatThrownError } from "../errors/format";
 import { type Cleanup, createRuntime, type Dispatch } from "../tea/runtime";
-import type { DocumentSummary } from "../types";
 import {
   activeDocument,
   type CatalogCmd,
@@ -11,26 +11,23 @@ import {
   updateCatalog,
 } from "./state";
 
-const apiUrl = import.meta.env.VITE_API_URL ?? "";
-
 function executeCatalogCmd(cmd: CatalogCmd, dispatch: Dispatch<CatalogMsg>): Cleanup | void {
   switch (cmd.type) {
     case "FETCH_DOCUMENTS": {
       const controller = new AbortController();
       void (async () => {
         try {
-          const response = await fetch(`${apiUrl}/api/documents`, {
+          const { data, error, response } = await api.GET("/api/documents", {
             signal: controller.signal,
           });
-          if (!response.ok) {
+          if (!response.ok || !data) {
             dispatch({
               type: "LOAD_FAILED",
-              error: await readResponseError(response, "fetch_documents"),
+              error: await formatFetchError(error, response, "fetch_documents"),
             });
             return;
           }
-          const documents: DocumentSummary[] = await response.json();
-          dispatch({ type: "LOAD_SUCCEEDED", documents });
+          dispatch({ type: "LOAD_SUCCEEDED", documents: data });
         } catch (err) {
           if (controller.signal.aborted) return;
           dispatch({
@@ -46,14 +43,14 @@ function executeCatalogCmd(cmd: CatalogCmd, dispatch: Dispatch<CatalogMsg>): Cle
       const controller = new AbortController();
       void (async () => {
         try {
-          const response = await fetch(`${apiUrl}/api/documents/${encodeURIComponent(cmd.name)}`, {
-            method: "DELETE",
+          const { error, response } = await api.DELETE("/api/documents/{doc}", {
+            params: { path: { doc: cmd.name } },
             signal: controller.signal,
           });
           if (!response.ok) {
             dispatch({
               type: "DELETE_FAILED",
-              error: await readResponseError(response, "delete_document"),
+              error: await formatFetchError(error, response, "delete_document"),
             });
             return;
           }

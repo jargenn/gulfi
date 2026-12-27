@@ -28,6 +28,6 @@ pnpm-debug.log*
 /static/*
 !/static/.gitkeep
 
-# Generated OpenAPI spec
-/docs/openapi.json
+# Generated OpenAPI TypeScript client types
+/frontend/src/lib/api/schema.d.ts
 

@@ -10,7 +10,7 @@
     "license": {
       "name": "GPL-3.0-only"
     },
-    "version": "1.3.0"
+    "version": "1.5.0"
   },
   "paths": {
     "/api/auth/login": {
@@ -1114,7 +1114,8 @@
               "string",
               "null"
             ]
-          }
+          },
+          "params": {}
         }
       },
       "ApplicationConfigView": {
@@ -1769,6 +1770,242 @@
             "minimum": 0
           }
         }
+      },
+      "IngestStrategy": {
+        "type": "string",
+        "enum": [
+          "none",
+          "fts",
+          "vector",
+          "all"
+        ]
+      },
+      "IngestStreamEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "rows",
+              "elapsed_ms",
+              "type"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "elapsed_ms": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "file_processed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "doc_name",
+              "type"
+            ],
+            "properties": {
+              "doc_name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "fts_started"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "doc_name",
+              "rows",
+              "elapsed_ms",
+              "type"
+            ],
+            "properties": {
+              "doc_name": {
+                "type": "string"
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "elapsed_ms": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "fts_completed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "doc_name",
+              "total_rows",
+              "chunks",
+              "chunk_size",
+              "type"
+            ],
+            "properties": {
+              "doc_name": {
+                "type": "string"
+              },
+              "total_rows": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "chunks": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "chunk_size": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "vec_started"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "chunk_id",
+              "elapsed_ms",
+              "type"
+            ],
+            "properties": {
+              "chunk_id": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "elapsed_ms": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "vec_chunk_completed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "chunk_id",
+              "attempt",
+              "max_attempts",
+              "type"
+            ],
+            "properties": {
+              "chunk_id": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "attempt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "max_attempts": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "vec_rate_limit"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "chunk_id",
+              "message",
+              "type"
+            ],
+            "properties": {
+              "chunk_id": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "message": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "vec_chunk_error"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "report",
+              "type"
+            ],
+            "properties": {
+              "report": {
+                "$ref": "#/components/schemas/IngestReport"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "done"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "code",
+              "err",
+              "type"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "err": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "error"
+                ]
+              }
+            }
+          }
+        ]
       },
       "LoginRequest": {
         "type": "object",
