@@ -32,7 +32,7 @@ describe("Spanish error formatter", () => {
     const response = new Response(
       JSON.stringify({
         code: "invalid_input",
-        err: "At least one column must be specified in 'embed_cols'",
+        err: "At least one column must be specified in 'search_fields'",
       }),
       { status: 400, headers: { "Content-Type": "application/json" } },
     );

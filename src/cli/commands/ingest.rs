@@ -86,6 +86,12 @@ pub fn format_summary(report: &IngestReport) -> String {
         report.document.name, report.files_processed, report.rows_inserted, report.elapsed_ms,
     );
 
+    let indexed_cols: Vec<&str> =
+        report.document.fields.iter().filter(|f| f.vec_input).map(|f| f.name.as_str()).collect();
+    if !indexed_cols.is_empty() {
+        let _ = writeln!(out, "  • indexed columns: {}", indexed_cols.join(", "));
+    }
+
     if let Some(fts_rows) = report.fts_synced {
         let _ = writeln!(out, "  • fts_{} synced ({fts_rows} entries)", report.document.name);
     }

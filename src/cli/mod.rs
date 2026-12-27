@@ -71,8 +71,14 @@ pub enum Command {
         /// Path to a CSV/JSON file or a directory containing CSV/JSON files.
         path: PathBuf,
 
-        /// Column names to combine and embed (comma-separated or repeated).
-        #[arg(long, value_delimiter = ',', required = true)]
+        /// Column names to index for FTS and vector search (comma-separated or repeated; defaults to 'auto').
+        #[arg(
+            long = "search-fields",
+            visible_alias = "embed-cols",
+            value_name = "SEARCH_FIELDS",
+            value_delimiter = ',',
+            default_value = "auto"
+        )]
         embed_cols: Vec<String>,
 
         /// Optional document/table name (defaults to file stem or directory name).

@@ -92,7 +92,7 @@ export function translateRawDetail(raw: string): string {
   if (/At least one 'file' part/i.test(text)) {
     return "Debés seleccionar al menos un archivo (.csv, .tsv, .json, .jsonl o .ndjson).";
   }
-  if (/At least one column must be specified in 'embed_cols'/i.test(text)) {
+  if (/At least one column must be specified in '(?:search_fields|embed_cols)'/i.test(text)) {
     return "Debés elegir al menos una columna para embeber.";
   }
   if (/Could not determine file type for '([^']+)'/i.test(text)) {

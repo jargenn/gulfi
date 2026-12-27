@@ -352,7 +352,7 @@
           "ingest"
         ],
         "summary": "`POST /api/ingest`",
-        "description": "Accepts `multipart/form-data` with:\n- `file`: one or more `.csv` / `.tsv` / `.json` / `.jsonl` / `.ndjson` files\n- `embed_cols`: required column names to embed (comma-separated or repeated)\n- `name`: optional document name override\n- `unique_cols`: optional unique column names (comma-separated or repeated)\n- `force`: optional boolean (`true` / `1`) to drop and recreate existing tables\n- `strategy`: optional indexing strategy (`none` | `fts` | `vector` | `all`, default `fts`)\n- `chunk_size`: optional batch size for embedding requests (default `512`)\n- `concurrency`: optional max concurrent `OpenAI` requests (default `4`)\n- `base_delay_ms`: optional exponential backoff base delay in ms (default `2000`)",
+        "description": "Accepts `multipart/form-data` with:\n- `file`: one or more `.csv` / `.tsv` / `.json` / `.jsonl` / `.ndjson` files\n- `search_fields`: required column names to index for FTS and vector search (comma-separated or repeated; alias `embed_cols`)\n- `name`: optional document name override\n- `unique_cols`: optional unique column names (comma-separated or repeated)\n- `force`: optional boolean (`true` / `1`) to drop and recreate existing tables\n- `strategy`: optional indexing strategy (`none` | `fts` | `vector` | `all`, default `fts`)\n- `chunk_size`: optional batch size for embedding requests (default `512`)\n- `concurrency`: optional max concurrent `OpenAI` requests (default `4`)\n- `base_delay_ms`: optional exponential backoff base delay in ms (default `2000`)",
         "operationId": "ingest_document",
         "requestBody": {
           "content": {
@@ -1634,12 +1634,12 @@
             },
             "description": "One or more `.csv`, `.tsv`, `.json`, `.jsonl`, or `.ndjson` files."
           },
-          "embed_cols": {
+          "search_fields": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Required for `/api/ingest` and `/api/ingest/stream`: comma-separated or repeated column names to embed."
+            "description": "Required for `/api/ingest` and `/api/ingest/stream`: comma-separated or repeated column names to index for FTS and vector search."
           },
           "name": {
             "type": [

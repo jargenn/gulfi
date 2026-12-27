@@ -112,7 +112,7 @@ async fn test_ingest_csv_list_and_delete_roundtrip() {
     let body = build_multipart_body(
         boundary,
         &[
-            ("embed_cols", None, None, b"bio,skills"),
+            ("search_fields", None, None, b"bio,skills"),
             ("unique_cols", None, None, b"email"),
             ("name", None, None, b"candidates"),
             ("strategy", None, None, b"fts"),
@@ -778,7 +778,7 @@ async fn test_heterogeneous_batch_preview_and_include_cols_ingest() {
         boundary,
         &[
             ("name", None, None, b"mixed_folder"),
-            ("embed_cols", None, None, b"bio,summary"),
+            ("search_fields", None, None, b"bio,summary"),
             ("include_cols", None, None, b"id,bio,summary,extra"),
             ("strategy", None, None, b"fts"),
             ("file", Some("people.csv"), Some("text/csv"), csv),
@@ -921,7 +921,7 @@ async fn test_ingest_endpoint_with_vector_strategy_generates_embeddings() {
         boundary,
         &[
             ("name", None, None, b"vec_devs"),
-            ("embed_cols", None, None, b"bio"),
+            ("search_fields", None, None, b"bio"),
             ("strategy", None, None, b"all"),
             ("file", Some("devs.csv"), Some("text/csv"), csv),
         ],
@@ -1025,7 +1025,7 @@ async fn test_ingest_stream_emits_real_progress_events() {
         boundary,
         &[
             ("name", None, None, b"stream_devs"),
-            ("embed_cols", None, None, b"bio"),
+            ("search_fields", None, None, b"bio"),
             ("strategy", None, None, b"all"),
             ("chunk_size", None, None, b"1"),
             ("file", Some("devs.csv"), Some("text/csv"), csv),
@@ -1137,7 +1137,7 @@ async fn test_ingest_stream_partial_embedding_failure_still_creates_dataset() {
         boundary,
         &[
             ("name", None, None, b"partial_devs"),
-            ("embed_cols", None, None, b"bio"),
+            ("search_fields", None, None, b"bio"),
             ("strategy", None, None, b"all"),
             ("chunk_size", None, None, b"1"),
             ("concurrency", None, None, b"1"),
@@ -1761,7 +1761,7 @@ async fn test_edge_hardening_security_headers_rate_limit_concurrency_and_500_san
     let body = build_multipart_body(
         boundary,
         &[
-            ("embed_cols", None, None, b"bio"),
+            ("search_fields", None, None, b"bio"),
             ("file", Some("a.csv"), Some("text/csv"), b"email,bio\na@b.com,hi\n"),
         ],
     );

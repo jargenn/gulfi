@@ -545,7 +545,7 @@ export function buildIngestFormData(payload: {
   if (payload.includeCols.length > 0) {
     form.append("include_cols", payload.includeCols.join(","));
   }
-  form.append("embed_cols", payload.embedCols.join(","));
+  form.append("search_fields", payload.embedCols.join(","));
   if (payload.uniqueCols.length > 0) {
     form.append("unique_cols", payload.uniqueCols.join(","));
   }

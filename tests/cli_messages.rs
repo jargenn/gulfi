@@ -1,15 +1,15 @@
 #![allow(clippy::unwrap_used)]
 
-use clap::CommandFactory;
+use clap::{CommandFactory, Parser};
 use expect_test::{Expect, expect};
 use eyre::eyre;
 use gulfi::cli::{
-    Cli, CliError, StartupInfo,
+    Cli, CliError, Command, StartupInfo,
     documents::{format_delete_not_found, format_delete_success},
     ingest::{format_event, format_summary},
     osc7501::{BlockedKind, ProgramStatus},
 };
-use gulfi::ingest::{Document, IngestEvent, IngestReport, SyncStatistics};
+use gulfi::ingest::{Document, Field, IngestEvent, IngestReport, SyncStatistics};
 
 fn check(actual: &(impl std::fmt::Display + ?Sized), expect: &Expect) {
     let actual = actual.to_string();
@@ -62,6 +62,36 @@ fn ingest_summary_with_fts_and_vec() {
   ✓ Ingested document 'articles' (3 file(s), 150 row(s) inserted in 820 ms)
     • fts_articles synced (150 entries)
     • vec_articles synced (148 embeddings in 640 ms, avg 312.5 ms/chunk)
+"]],
+    );
+}
+
+#[test]
+// gulfi[verify cli.output.ingest-summary]
+fn ingest_summary_with_indexed_columns() {
+    let report = IngestReport {
+        document: Document {
+            name: "notes".into(),
+            fields: vec![
+                Field { name: "id".into(), raw_name: None, vec_input: false, unique: true },
+                Field { name: "title".into(), raw_name: None, vec_input: true, unique: false },
+                Field { name: "body".into(), raw_name: None, vec_input: true, unique: false },
+            ],
+        },
+        files_processed: 1,
+        rows_inserted: 10,
+        fts_synced: Some(10),
+        vec_stats: None,
+        elapsed_ms: 45,
+    };
+
+    check(
+        &format_summary(&report),
+        &expect![[r"
+
+  ✓ Ingested document 'notes' (1 file(s), 10 row(s) inserted in 45 ms)
+    • indexed columns: title, body
+    • fts_notes synced (10 entries)
 "]],
     );
 }
@@ -150,23 +180,47 @@ fn ingest_subcommand_help() {
         &expect![[r"
 Dynamically ingests a CSV/JSON file or directory into SQLite
 
-Usage: ingest [OPTIONS] --embed-cols <EMBED_COLS> <PATH>
+Usage: ingest [OPTIONS] <PATH>
 
 Arguments:
   <PATH>  Path to a CSV/JSON file or a directory containing CSV/JSON files
 
 Options:
-      --embed-cols <EMBED_COLS>    Column names to combine and embed (comma-separated or repeated)
-      --name <NAME>                Optional document/table name (defaults to file stem or directory name)
-      --unique-cols <UNIQUE_COLS>  Optional column names with UNIQUE constraints (comma-separated or repeated)
-      --force                      Drop and recreate existing tables for this document before ingesting
-      --strategy <STRATEGY>        Indexing strategy after loading rows: none, fts, vector, or all [default: fts] [possible values: none, fts, vector, all]
-      --base-delay <BASE_DELAY>    Base delay (in seconds) for exponential backoff on embedding rate limits (overrides config)
-      --chunk-size <CHUNK_SIZE>    Number of rows per embedding request (overrides config)
-      --concurrency <CONCURRENCY>  Maximum number of concurrent embedding requests (overrides config)
-  -h, --help                       Print help
+      --search-fields <SEARCH_FIELDS>  Column names to index for FTS and vector search (comma-separated or repeated; defaults to 'auto') [default: auto] [alias: --embed-cols]
+      --name <NAME>                    Optional document/table name (defaults to file stem or directory name)
+      --unique-cols <UNIQUE_COLS>      Optional column names with UNIQUE constraints (comma-separated or repeated)
+      --force                          Drop and recreate existing tables for this document before ingesting
+      --strategy <STRATEGY>            Indexing strategy after loading rows: none, fts, vector, or all [default: fts] [possible values: none, fts, vector, all]
+      --base-delay <BASE_DELAY>        Base delay (in seconds) for exponential backoff on embedding rate limits (overrides config)
+      --chunk-size <CHUNK_SIZE>        Number of rows per embedding request (overrides config)
+      --concurrency <CONCURRENCY>      Maximum number of concurrent embedding requests (overrides config)
+  -h, --help                           Print help
 "]],
     );
+}
+
+#[test]
+fn ingest_cli_search_fields_default_and_alias() {
+    let parsed_default = Cli::try_parse_from(["gulfi", "ingest", "data.csv"]).unwrap();
+    match parsed_default.command {
+        Command::Ingest { embed_cols, .. } => assert_eq!(embed_cols, vec!["auto"]),
+        other => panic!("expected Ingest, got {other:?}"),
+    }
+
+    let parsed_primary =
+        Cli::try_parse_from(["gulfi", "ingest", "data.csv", "--search-fields", "title,body"])
+            .unwrap();
+    match parsed_primary.command {
+        Command::Ingest { embed_cols, .. } => assert_eq!(embed_cols, vec!["title", "body"]),
+        other => panic!("expected Ingest, got {other:?}"),
+    }
+
+    let parsed_alias =
+        Cli::try_parse_from(["gulfi", "ingest", "data.csv", "--embed-cols", "title,body"]).unwrap();
+    match parsed_alias.command {
+        Command::Ingest { embed_cols, .. } => assert_eq!(embed_cols, vec!["title", "body"]),
+        other => panic!("expected Ingest, got {other:?}"),
+    }
 }
 
 #[test]

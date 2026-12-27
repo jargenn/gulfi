@@ -31,8 +31,8 @@ pub struct IngestMultipartForm {
     /// One or more `.csv`, `.tsv`, `.json`, `.jsonl`, or `.ndjson` files.
     #[schema(value_type = Vec<String>, format = Binary)]
     pub file: Vec<Vec<u8>>,
-    /// Required for `/api/ingest` and `/api/ingest/stream`: comma-separated or repeated column names to embed.
-    pub embed_cols: Option<String>,
+    /// Required for `/api/ingest` and `/api/ingest/stream`: comma-separated or repeated column names to index for FTS and vector search.
+    pub search_fields: Option<String>,
     /// Optional dataset name override.
     pub name: Option<String>,
     /// Optional comma-separated or repeated UNIQUE column names.
@@ -154,7 +154,7 @@ pub async fn preview_ingest(multipart: Multipart) -> Result<Json<IngestPreview>,
 ///
 /// Accepts `multipart/form-data` with:
 /// - `file`: one or more `.csv` / `.tsv` / `.json` / `.jsonl` / `.ndjson` files
-/// - `embed_cols`: required column names to embed (comma-separated or repeated)
+/// - `search_fields`: required column names to index for FTS and vector search (comma-separated or repeated; alias `embed_cols`)
 /// - `name`: optional document name override
 /// - `unique_cols`: optional unique column names (comma-separated or repeated)
 /// - `force`: optional boolean (`true` / `1`) to drop and recreate existing tables
@@ -199,7 +199,7 @@ pub async fn ingest_document(
 
     if options.embed_cols.is_empty() {
         return Err(HttpError::invalid_input(
-            "At least one column must be specified in 'embed_cols'",
+            "At least one column must be specified in 'search_fields'",
         ));
     }
 
@@ -299,7 +299,7 @@ pub async fn ingest_document_stream(
 
     if options.embed_cols.is_empty() {
         return Err(HttpError::invalid_input(
-            "At least one column must be specified in 'embed_cols'",
+            "At least one column must be specified in 'search_fields'",
         ));
     }
 
@@ -451,7 +451,7 @@ async fn parse_ingest_multipart(
 
                 files.push(NamedBytes { name: filename, filetype, data });
             }
-            "embed_cols" => {
+            "search_fields" | "embed_cols" => {
                 let text = read_text_field(field).await?;
                 options.embed_cols.extend(split_csv_list(&text));
             }
