@@ -4,36 +4,86 @@
 [![Release](https://github.com/jargenn/gulfi/actions/workflows/release.yml/badge.svg)](https://github.com/jargenn/gulfi/actions/workflows/release.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.99.1-orange?logo=rust)](rust-toolchain.toml)
 
-A lightweight, single-binary local and self-hosted hybrid search engine with an embedded web UI, backed by SQLite (`FTS5`) and pure-Rust vector search.
+Gulfi is a tool for doing hybrid search over arbitrary shaped CSV and JSON datasets. It uses SQLite as a storage engine and search engine for full text searches ([`FTS5`](https://sqlite.org/fts5.html)) and, for now, uses a pure rust implementation for cosine similarity between vector embeddings. For it's use, it offers HTTP API and a zero setup, embedded web frontend, to know more got to [usage]().
 
-> **Work in progress** — Gulfi is actively evolving and interfaces may change.
+## Why
 
-## What Gulfi Is
+This project was built to solve the need of a client that add different datasets of different fields, many which are collected from free-response fields, and was tired of spending time normalizing or searching for the same keywords in different columns and was also in need of being freed from the limitations of searching for exact words, that's why I chosed vector search as an answer to it.
 
-Gulfi is built for **single-user local or single-admin VPS hybrid search over arbitrary CSV and JSON datasets** without pre-declaring schemas:
+## Why not X
 
-- **Dynamic ingestion**: Point `gulfi ingest` (or the Web UI / `POST /api/ingest`) at any `.csv` (with delimiter detection), `.json`, or `.jsonl` file or directory—even with mixed column orders. Choose which columns to embed, and Gulfi infers the schema, registers it in an in-DB catalog, and builds `FTS5` and vector `BLOB` tables automatically.
-- **Exact & hybrid search**: Combine full-text search (`FTS5`) and pure-Rust cosine vector similarity via Reciprocal Rank Fusion (`RRF`), with quoted phrase queries and dynamic filtering (`:`, `=`, `!=`, `>`, `>=`, `<`, `<=`) over any ingested column.
-- **OpenAI-compatible embeddings**: Works with any OpenAI-compatible `/v1/embeddings` endpoint (OpenAI, Ollama, llama.cpp, LM Studio, vLLM, OpenRouter, Mistral, etc.), with retry/backoff, configurable concurrency, and an in-memory query embedding cache.
-- **Embedded Web UI, HTTP API, and CLI**:
-  - **Web UI**: Bundled Svelte 5 SPA served directly from the binary—login gate (when auth is enabled), live SSE search, column filters, row detail drawer, CSV export, interactive file ingestion with schema preview and streaming progress, favorites, search history, and runtime config editing.
-  - **HTTP API**: Streaming SSE search (`GET /api/search`), multipart and streaming ingestion (`POST /api/ingest`, `/api/ingest/stream`, `/api/ingest/preview`), dataset management (`/api/documents`), favorites, history, auth (`/api/auth/*`), DB liveness (`/api/health_check`), and runtime configuration (`/api/config`).
-  - **CLI**: `ingest`, `serve` (with `--open`, `--no-log-file`, and `--log-format`), `backup` (online SQLite `VACUUM INTO`), and `delete` commands, with OSC 7501 terminal progress reporting for interactive terminals.
-- **Self-hostable without NGINX**:
-  - Built-in HTTPS via `rustls` (`ring` backend) with optional HTTP→HTTPS `308` redirect listener and fail-fast port binding.
-  - Single-admin authentication (Argon2id password + SQLite-persisted `HttpOnly` sessions, or constant-time Bearer `api_token`) with a startup guard refusing non-loopback binds without auth.
-  - Edge hardening: per-IP token-bucket rate limiting, request & HTTP/1 header read timeouts, security response headers (including HSTS over TLS), upload concurrency cap, and sanitized `500` responses.
-  - Operational readiness: WAL read-only connection pool for concurrent reads during ingests, `GULFI_*` env-var overrides, non-TTY/JSON logging for `journald`, and a typed NixOS module.
-- **Simple architecture**: One Rust binary with embedded static assets (including a fully static Linux `musl` release build via Nix), one SQLite database file, auto-generated XDG YAML configuration (`$XDG_CONFIG_HOME/gulfi/config.yml`), and a single-threaded Tokio runtime.
+A very early version of this project used [Meillisearch](https://www.meilisearch.com/) but I ended up choosing to simplify the database layer since realistically my client doesn't have huge datasets of millions of rows, I also wanted to aggresively reduce the number of moving parts so I could deliver a self-contained binary to my client. The exact same can be said on why I didn't used [PgVector](https://github.com/pgvector/pgvector).
 
-## Quick Start
+## Should you use it
+
+Sure, why not. The only limiting factors right now are that's completely untested on "large" datasets, it runs on a single-thread by default and it's not optimized to avoid unnecesary allocations so experience tells me it's not your best choice for it. Anyhow, for that to be a fact it has to be measured first.
+
+If you happen to have many datasets which are not so big together, it's a nice tool for searching.
+
+## Usage
+
+```
+ _____       _  __ _
+|  __ \     | |/ _(_)
+| |  \/_   _| | |_ _
+| | __| | | | |  _| |
+| |_\ \ |_| | | | | |
+ \____/\__,_|_|_| |_| 1.3.0
+
+    @lauacosta/gulfi
+
+
+Usage: gulfi [OPTIONS] <COMMAND>
+
+Commands:
+  serve    Starts the HTTP server
+  ingest   Dynamically ingests a CSV/JSON file or directory into SQLite
+  delete   Deletes a document and its tables from the SQLite database
+  backup   Creates a consistent online backup of the SQLite database using VACUUM INTO
+  openapi  Exports Gulfi's `OpenAPI` 3.1 specification as JSON
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -c, --config <CONFIG>     Path to the configuration file (defaults to $`XDG_CONFIG_HOME/gulfi/config.yml`)
+      --level <LOGLEVEL>    Log level filter (overrides `app_settings.log_level` in config)
+      --database-path <DB>  Path to the sqlite database
+  -h, --help                Print help
+  -V, --version             Print version
+```
+
+The only interface right now to search using Gulfi is by launching the UI by running `gulfi serve --open`, which starts the HTTP server listening on the specified host and port in the config (placed by default on `XDG_CONFIG_HOME/gulfi/config.yml`) and loads the embedded Svelte UI.
+
+From then on, ingesting arbirtrary files or folders can be done by running `gulfi ingest`:
+```
+Usage: gulfi ingest [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>  Path to a CSV/JSON file or a directory containing CSV/JSON files
+
+Options:
+  -c, --config <CONFIG>                Path to the configuration file (defaults to $`XDG_CONFIG_HOME/gulfi/config.yml`)
+      --search-fields <SEARCH_FIELDS>  Column names to index for FTS and vector search (comma-separated or repeated; defaults to 'auto') [default: auto] [alias: --embed-cols]
+      --name <NAME>                    Optional document/table name (defaults to file stem or directory name)
+      --unique-cols <UNIQUE_COLS>      Optional column names with UNIQUE constraints (comma-separated or repeated)
+      --force                          Drop and recreate existing tables for this document before ingesting
+      --strategy <STRATEGY>            Indexing strategy after loading rows: none, fts, vector, or all [default: fts] [possible values: none, fts, vector, all]
+      --base-delay <BASE_DELAY>        Base delay (in seconds) for exponential backoff on embedding rate limits (overrides config)
+      --chunk-size <CHUNK_SIZE>        Number of rows per embedding request (overrides config)
+      --concurrency <CONCURRENCY>      Maximum number of concurrent embedding requests (overrides config)
+  -h, --help                           Print help
+```
+
+Ingesting and deleting datasets, creating a backup of the database and modifying the configuration also can be done via the UI.
+
+
+## Examples
 
 ```bash
-# Ingest a CSV/JSON/JSONL file or directory (FTS5 only by default)
-gulfi ingest ./path/to/data.csv --embed-cols title,body --strategy fts
+# Ingest a CSV/JSON/JSONL file or directory (auto-detects searchable fields, FTS5 only by default)
+gulfi ingest ./path/to/data.csv
 
-# Or build both FTS5 and vector indexes (requires an embedding_provider in config)
-gulfi ingest ./path/to/data.csv --embed-cols title,body --strategy all
+# Explicitly select searchable fields and build both FTS5 and vector indexes (requires an embedding_provider in config)
+gulfi ingest ./path/to/data.csv --search-fields title,body --strategy all
 
 # Start the local server and open the embedded Web UI
 gulfi serve --open
@@ -45,13 +95,7 @@ gulfi backup ./gulfi-backup.db
 gulfi delete data
 ```
 
-## Configuration
-
-On first run, Gulfi creates a default config file at `$XDG_CONFIG_HOME/gulfi/config.yml` (falling back to `~/.config/gulfi/config.yml`). You can pass a custom path with `-c/--config`, override the database path with `--database-path`, or edit runtime settings from the Web UI (`/config` / `PUT /api/config`).
-
-To enable vector/hybrid (`RRF`) search, configure `embedding_provider` (`endpoint_url`, `model`, and optional `auth_token`) for any OpenAI-compatible `/v1/embeddings` server.
-
-### Environment Variable Overrides
+## Environment Variable Overrides
 
 Any YAML setting can be overridden via `GULFI_*` environment variables using `__` as the nested section separator (ideal for `systemd` `EnvironmentFile=`):
 
@@ -64,9 +108,11 @@ Any YAML setting can be overridden via `GULFI_*` environment variables using `__
 
 > Binding a non-loopback address requires `auth_settings.password` or `auth_settings.api_token` unless `auth_settings.allow_unauthenticated_remote: true` is explicitly set.
 
-## Deploying on NixOS (or Linux VPS)
+## Deploying
 
-Gulfi exports a typed NixOS module (`nixosModules.default` / `nixosModules.gulfi`) with a hardened `systemd` service (`DynamicUser`, `ProtectSystem=strict`, `NoNewPrivileges`, automatic `CAP_NET_BIND_SERVICE` when binding ports `< 1024`, `--no-log-file`, JSON `journald` logging, firewall integration, and an optional `gulfi-backup` timer):
+On non-NixOS Linux servers, you can deploy the static `musl` binary (`nix build .#static` or find it on gitHub Releases) directly under `systemd` with `gulfi --config /etc/gulfi/config.yml serve --no-log-file --log-format json` and an `EnvironmentFile=` for secrets.
+
+I offer a typed NixOS module (`nixosModules.default` / `nixosModules.gulfi`) with systemd service:
 
 ```nix
 # In your NixOS flake / configuration.nix:
@@ -107,9 +153,7 @@ services.gulfi = {
 };
 ```
 
-On non-NixOS Linux servers, you can deploy the static `musl` binary (`nix build .#static` or GitHub Releases) directly under `systemd` with `gulfi --config /etc/gulfi/config.yml serve --no-log-file --log-format json` and an `EnvironmentFile=` for secrets.
-
-## Building from Source
+## Build 
 
 The Rust binary embeds the compiled frontend from `static/` at build time.
 
@@ -130,15 +174,6 @@ nix build .#static
 ## Specifications & Traceability
 
 Gulfi uses [Tracey](https://tracey.bearcove.eu/) to track requirements across specifications, implementations, and tests:
-
-- **Core engine & API (`gulfi`)**: `docs/spec/gulfi/` (`gulfi[...]` markers)
-- **Web UI (`gulfi-ui`)**: `docs/spec/ui/` (`ui[...]` markers)
-
-Browse spec coverage interactively with:
-
-```bash
-just tracey
-```
 
 ## License
 
