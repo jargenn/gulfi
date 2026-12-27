@@ -5,9 +5,6 @@ edition = "2024"
 authors = ["Lautaro <acostaquintanalautaro@gmail.com>"]
 license = "GPL-3.0-only"
 
-[profile.dev]
-debug = "line-tables-only"
-
 [profile.release]
 incremental = true
 lto = "thin"
