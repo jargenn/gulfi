@@ -55,14 +55,37 @@
           commonArgs = {
             inherit src;
             strictDeps = true;
+            CARGO_INCREMENTAL = "0";
+          }
+          // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+            nativeBuildInputs = [ pkgs.mold ];
+            CARGO_BUILD_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
           };
 
-          cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+          # Release dependencies (used by package, clippy, doc)
+          cargoArtifacts = craneLib.buildDepsOnly (
+            commonArgs
+            // {
+              doCheck = false;
+              cargoCheckExtraArgs = "--all-targets";
+            }
+          );
+
+          # Dev/test dependencies (no LTO, opt-level = 0; used by nextest)
+          cargoTestArtifacts = craneLib.buildDepsOnly (
+            commonArgs
+            // {
+              pnameSuffix = "-test-deps";
+              CARGO_PROFILE = "";
+            }
+          );
 
           package = craneLib.buildPackage (
             commonArgs
             // {
               inherit cargoArtifacts;
+              doCheck = false;
+              passthru.testDeps = cargoTestArtifacts;
               meta.mainProgram = "gulfi";
             }
           );
@@ -74,15 +97,23 @@
               staticArgs = {
                 inherit src;
                 strictDeps = true;
+                CARGO_INCREMENTAL = "0";
                 CARGO_BUILD_TARGET = pkgsStatic.stdenv.hostPlatform.rust.rustcTarget;
                 CARGO_BUILD_RUSTFLAGS = "-C target-feature=+crt-static";
               };
-              staticArtifacts = craneLibStatic.buildDepsOnly staticArgs;
+              staticArtifacts = craneLibStatic.buildDepsOnly (
+                staticArgs
+                // {
+                  doCheck = false;
+                  cargoCheckCommand = "true";
+                }
+              );
             in
             craneLibStatic.buildPackage (
               staticArgs
               // {
                 cargoArtifacts = staticArtifacts;
+                doCheck = false;
                 meta.mainProgram = "gulfi";
               }
             );
@@ -106,6 +137,7 @@
               commonArgs
               // {
                 inherit cargoArtifacts;
+                doInstallCargoArtifacts = false;
                 cargoClippyExtraArgs = "--all-targets -- --deny warnings";
               }
             );
@@ -114,6 +146,7 @@
               commonArgs
               // {
                 inherit cargoArtifacts;
+                doInstallCargoArtifacts = false;
                 env.RUSTDOCFLAGS = "--deny warnings";
               }
             );
@@ -121,7 +154,9 @@
             nextest = craneLib.cargoNextest (
               commonArgs
               // {
-                inherit cargoArtifacts;
+                cargoArtifacts = cargoTestArtifacts;
+                CARGO_PROFILE = "";
+                doInstallCargoArtifacts = false;
               }
             );
 

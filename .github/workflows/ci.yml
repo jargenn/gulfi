@@ -38,10 +38,24 @@ jobs:
             extra-substituters = https://devcache.lautaroacosta.com/gulfi
             extra-trusted-public-keys = ${{ vars.NIX_CACHE_PUBLIC_KEY }}
 
-      - name: Build (default & static musl)
+      - name: Configure R2 credentials for Nix daemon
         run: |
-          nix build .#default --no-link
-          nix build .#static --no-link
+          sudo install -d -m 700 /root/.aws
+          sudo tee /root/.aws/credentials >/dev/null <<EOF
+          [default]
+          aws_access_key_id = ${AWS_ACCESS_KEY_ID}
+          aws_secret_access_key = ${AWS_SECRET_ACCESS_KEY}
+          EOF
+          sudo chmod 600 /root/.aws/credentials
+
+      - name: Build (default, static musl, and test deps)
+        env:
+          CACHE_URL: ${{ secrets.CACHE_URL }}
+        run: |
+          S3_SUBSTITUTER="s3://${CACHE_BUCKET}/${CACHE_NAME}?endpoint=${CACHE_URL}&region=auto"
+          nix build \
+            --option extra-substituters "${S3_SUBSTITUTER}" \
+            .#default .#static .#default.testDeps --no-link
 
       - name: Sign and push to R2
         env:
@@ -55,8 +69,8 @@ jobs:
           chmod 600 "$KEY_FILE"
           printf '%s\n' "$NIX_CACHE_PRIVATE_KEY" > "$KEY_FILE"
 
-          # Collect realized runtime + build-time paths (including Crane's cargoArtifacts & staticArtifacts)
-          DRVS=$(nix path-info --derivation .#default .#static)
+          # Collect realized runtime + build-time paths (including Crane's cargoArtifacts, testDeps & staticArtifacts)
+          DRVS=$(nix path-info --derivation .#default .#static .#default.testDeps)
           mapfile -t EXISTING_PATHS < <(
             nix-store --query --requisites --include-outputs $DRVS \
               | grep -v '\.drv$' \
