@@ -14,6 +14,8 @@ fn openapi_spec_contains_expected_paths_and_security_schemes() {
         "/api/auth/status",
         "/api/auth/login",
         "/api/auth/logout",
+        "/api/auth/branding/logo",
+        "/api/auth/branding/login-image",
         "/api/search",
         "/api/documents",
         "/api/documents/{doc}",

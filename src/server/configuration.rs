@@ -54,6 +54,17 @@ pub struct Settings {
     pub auth_settings: AuthSettings,
     #[serde(deserialize_with = "deserialize_null_default")]
     pub tls_settings: TlsSettings,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub branding_settings: BrandingSettings,
+}
+
+#[derive(Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct BrandingSettings {
+    #[serde(deserialize_with = "deserialize_optional_path")]
+    pub logo_path: Option<PathBuf>,
+    #[serde(deserialize_with = "deserialize_optional_path")]
+    pub login_image_path: Option<PathBuf>,
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -311,6 +322,14 @@ pub fn render_config_yaml(settings: &Settings) -> String {
         Some(port) => format!("  redirect_http_port: {port}"),
         None => "  # redirect_http_port: 80".to_owned(),
     };
+    let logo_line = match &settings.branding_settings.logo_path {
+        Some(p) => format!("  logo_path: {}", yaml_quote(&p.display().to_string())),
+        None => "  # logo_path: \"/path/to/logo.png\"".to_owned(),
+    };
+    let login_image_line = match &settings.branding_settings.login_image_path {
+        Some(p) => format!("  login_image_path: {}", yaml_quote(&p.display().to_string())),
+        None => "  # login_image_path: \"/path/to/login-image.png\"".to_owned(),
+    };
 
     format!(
         "# Gulfi Configuration
@@ -342,6 +361,9 @@ tls_settings:
 {}
 {}
 {}
+branding_settings:
+{}
+{}
 ",
         yaml_quote(&settings.app_settings.name),
         settings.app_settings.port,
@@ -366,6 +388,8 @@ tls_settings:
         cert_line,
         key_line,
         redirect_line,
+        logo_line,
+        login_image_line,
     )
 }
 
@@ -562,6 +586,11 @@ mod tests {
             ("GULFI_TLS_SETTINGS__CERT_PATH".to_owned(), "/etc/gulfi/fullchain.pem".to_owned()),
             ("GULFI_TLS_SETTINGS__KEY_PATH".to_owned(), "/etc/gulfi/privkey.pem".to_owned()),
             ("GULFI_TLS_SETTINGS__REDIRECT_HTTP_PORT".to_owned(), "80".to_owned()),
+            ("GULFI_BRANDING_SETTINGS__LOGO_PATH".to_owned(), "/etc/gulfi/logo.png".to_owned()),
+            (
+                "GULFI_BRANDING_SETTINGS__LOGIN_IMAGE_PATH".to_owned(),
+                "/etc/gulfi/login.webp".to_owned(),
+            ),
         ]);
 
         let loaded = get_configuration_from_with_env(Some(&cfg_path), Some(env))
@@ -583,6 +612,11 @@ mod tests {
         assert_eq!(loaded.tls_settings.cert_path, Some(PathBuf::from("/etc/gulfi/fullchain.pem")));
         assert_eq!(loaded.tls_settings.key_path, Some(PathBuf::from("/etc/gulfi/privkey.pem")));
         assert_eq!(loaded.tls_settings.redirect_http_port, Some(80));
+        assert_eq!(loaded.branding_settings.logo_path, Some(PathBuf::from("/etc/gulfi/logo.png")));
+        assert_eq!(
+            loaded.branding_settings.login_image_path,
+            Some(PathBuf::from("/etc/gulfi/login.webp"))
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -594,12 +628,19 @@ mod tests {
         let mut settings = Settings::default();
         settings.app_settings.log_file = None;
         settings.app_settings.log_format = LogFormat::Json;
+        settings.branding_settings.logo_path = Some(PathBuf::from("/etc/gulfi/logo.svg"));
+        settings.branding_settings.login_image_path = Some(PathBuf::from("/etc/gulfi/hero.png"));
 
         write_config_file(&cfg_path, &settings).expect("write yaml");
         let loaded = get_configuration_from_with_env(Some(&cfg_path), Some(HashMap::new()))
             .expect("reload yaml");
         assert_eq!(loaded.app_settings.log_file, None);
         assert_eq!(loaded.app_settings.log_format, LogFormat::Json);
+        assert_eq!(loaded.branding_settings.logo_path, Some(PathBuf::from("/etc/gulfi/logo.svg")));
+        assert_eq!(
+            loaded.branding_settings.login_image_path,
+            Some(PathBuf::from("/etc/gulfi/hero.png"))
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

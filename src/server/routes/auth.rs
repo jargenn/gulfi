@@ -248,6 +248,16 @@ pub async fn require_auth(
 pub struct AuthStatusResponse {
     pub enabled: bool,
     pub authenticated: bool,
+    pub app_name: String,
+}
+
+fn current_app_name(app: &ServerState) -> String {
+    app.settings
+        .read()
+        .ok()
+        .map(|s| s.app_settings.name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "Gulfi".to_owned())
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -271,7 +281,8 @@ pub async fn auth_status(
     let enabled = app.auth.is_enabled();
     let authenticated =
         if enabled { is_request_authenticated(&app, &headers).await? } else { true };
-    Ok(Json(AuthStatusResponse { enabled, authenticated }))
+    let app_name = current_app_name(&app);
+    Ok(Json(AuthStatusResponse { enabled, authenticated, app_name }))
 }
 
 /// `POST /api/auth/login`
@@ -292,10 +303,11 @@ pub async fn auth_login(
     headers: HeaderMap,
     AppJson(payload): AppJson<LoginRequest>,
 ) -> Result<Response, HttpError> {
+    let app_name = current_app_name(&app);
     if !app.auth.is_enabled() {
         return Ok((
             StatusCode::OK,
-            Json(AuthStatusResponse { enabled: false, authenticated: true }),
+            Json(AuthStatusResponse { enabled: false, authenticated: true, app_name }),
         )
             .into_response());
     }
@@ -336,7 +348,7 @@ pub async fn auth_login(
 
     let cookie = build_session_cookie(&token, ttl, is_https_request(&app, &headers));
     let mut response =
-        (StatusCode::OK, Json(AuthStatusResponse { enabled: true, authenticated: true }))
+        (StatusCode::OK, Json(AuthStatusResponse { enabled: true, authenticated: true, app_name }))
             .into_response();
     if let Ok(val) = HeaderValue::from_str(&cookie) {
         response.headers_mut().insert(header::SET_COOKIE, val);

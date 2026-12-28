@@ -7,6 +7,9 @@ pub use favorites::*;
 pub(crate) mod auth;
 pub use auth::*;
 
+pub(crate) mod branding;
+pub use branding::*;
+
 pub(crate) mod health_check;
 pub use health_check::*;
 

@@ -48,11 +48,11 @@ use crate::server::hardening::{
 };
 use crate::server::into_http::HttpError;
 use crate::server::routes::{
-    AuthRuntime, RuntimeConfig, add_favoritos, auth_login, auth_logout, auth_status,
-    delete_document, delete_favoritos, delete_historial, documents, favoritos, health_check,
-    historial_detailed, historial_summary, ingest_document, ingest_document_stream, preview_ingest,
-    require_auth, reset_runtime_config, runtime_config, search, serve_assets,
-    update_runtime_config,
+    AuthRuntime, BrandingRuntime, RuntimeConfig, add_favoritos, auth_login, auth_logout,
+    auth_status, branding_login_image, branding_logo, delete_document, delete_favoritos,
+    delete_historial, documents, favoritos, health_check, historial_detailed, historial_summary,
+    ingest_document, ingest_document_stream, preview_ingest, require_auth, reset_runtime_config,
+    runtime_config, search, serve_assets, update_runtime_config,
 };
 use crate::server::telemetry::stdout_supports_ansi;
 use crate::types::SearchStrategy;
@@ -106,6 +106,7 @@ pub struct ServerState {
     pub config: Arc<RwLock<RuntimeConfig>>,
     pub config_path: PathBuf,
     pub auth: AuthRuntime,
+    pub branding: BrandingRuntime,
     pub tls_enabled: bool,
     pub ingest_semaphore: Arc<Semaphore>,
 }
@@ -345,6 +346,7 @@ impl Application {
         };
 
         let auth = AuthRuntime::from_settings(&configuration.auth_settings)?;
+        let branding = BrandingRuntime::from_settings(&configuration.branding_settings);
         let db_path = configuration.db_settings.path.clone();
         let conn = open_connection(&db_path)?;
         setup_base_tables(&conn)?;
@@ -390,6 +392,7 @@ impl Application {
             config: Arc::new(RwLock::new(runtime_cfg)),
             config_path,
             auth,
+            branding,
             tls_enabled,
             ingest_semaphore: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_INGESTS)),
         };
@@ -613,6 +616,8 @@ pub fn build_router(state: ServerState) -> Result<Router> {
     let auth_session_routes = Router::new()
         .route("/api/auth/status", get(auth_status))
         .route("/api/auth/logout", post(auth_logout))
+        .route("/api/auth/branding/logo", get(branding_logo))
+        .route("/api/auth/branding/login-image", get(branding_login_image))
         .layer(request_timeout)
         .route_layer(middleware::from_fn_with_state(api_limiter, rate_limit_middleware));
 

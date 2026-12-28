@@ -63,6 +63,7 @@ fn test_state() -> (ServerState, std::path::PathBuf) {
         config: Arc::new(RwLock::new(runtime_cfg)),
         config_path,
         auth: AuthRuntime::default(),
+        branding: gulfi::server::routes::BrandingRuntime::default(),
         tls_enabled: false,
         ingest_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
     };
@@ -2012,6 +2013,124 @@ async fn test_structured_json_errors_for_extractors_and_json_ingest() {
     assert_eq!(preview_json["params"]["file"], "single.json");
 
     for p in [cfg_path, db_path] {
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(format!("{}-wal", p.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", p.display()));
+    }
+}
+
+#[tokio::test]
+async fn branding_endpoints_serve_defaults_and_custom_images_without_auth() {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
+    let dir = std::env::temp_dir().join(format!("gulfi_branding_http_{nanos}"));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+
+    // 1. Default SVGs are served publicly even when auth is enabled
+    let (mut state_default, db_default) = test_state();
+    let auth_settings = gulfi::server::configuration::AuthSettings {
+        password: Some(secrecy::SecretString::from("super-secret".to_owned())),
+        ..Default::default()
+    };
+    state_default.auth = AuthRuntime::from_settings(&auth_settings).expect("auth runtime");
+    let app_default = build_router(state_default).expect("router");
+
+    let logo_resp = app_default
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/auth/branding/logo")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logo_resp.status(), StatusCode::OK);
+    assert_eq!(
+        logo_resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+        Some("image/svg+xml")
+    );
+    let logo_body = axum::body::to_bytes(logo_resp.into_body(), usize::MAX).await.unwrap();
+    assert!(String::from_utf8_lossy(&logo_body).contains("<svg"));
+
+    let hero_resp = app_default
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/auth/branding/login-image")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(hero_resp.status(), StatusCode::OK);
+    assert_eq!(
+        hero_resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+        Some("image/svg+xml")
+    );
+    let hero_body = axum::body::to_bytes(hero_resp.into_body(), usize::MAX).await.unwrap();
+    assert!(String::from_utf8_lossy(&hero_body).contains("<svg"));
+
+    // 2. Custom configured images are served with their detected Content-Type
+    let custom_logo = dir.join("logo.png");
+    let custom_hero = dir.join("hero.jpg");
+    let logo_bytes = b"\x89PNG\r\n\x1a\ncustom-logo".to_vec();
+    let hero_bytes = b"\xff\xd8\xff\xe0custom-hero".to_vec();
+    std::fs::write(&custom_logo, &logo_bytes).expect("write logo");
+    std::fs::write(&custom_hero, &hero_bytes).expect("write hero");
+
+    let (mut state_custom, db_custom) = test_state();
+    state_custom.auth = AuthRuntime::from_settings(&auth_settings).expect("auth runtime");
+    state_custom.branding = gulfi::server::routes::BrandingRuntime::from_settings(
+        &gulfi::server::configuration::BrandingSettings {
+            logo_path: Some(custom_logo),
+            login_image_path: Some(custom_hero),
+        },
+    );
+    let app_custom = build_router(state_custom).expect("router");
+
+    let custom_logo_resp = app_custom
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/auth/branding/logo")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(custom_logo_resp.status(), StatusCode::OK);
+    assert_eq!(
+        custom_logo_resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+        Some("image/png")
+    );
+    let custom_logo_body =
+        axum::body::to_bytes(custom_logo_resp.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(custom_logo_body.as_ref(), logo_bytes.as_slice());
+
+    let custom_hero_resp = app_custom
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/auth/branding/login-image")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(custom_hero_resp.status(), StatusCode::OK);
+    assert_eq!(
+        custom_hero_resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+        Some("image/jpeg")
+    );
+    let custom_hero_body =
+        axum::body::to_bytes(custom_hero_resp.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(custom_hero_body.as_ref(), hero_bytes.as_slice());
+
+    let _ = std::fs::remove_dir_all(&dir);
+    for p in [db_default, db_custom] {
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(format!("{}-wal", p.display()));
         let _ = std::fs::remove_file(format!("{}-shm", p.display()));

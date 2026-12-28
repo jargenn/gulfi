@@ -66,6 +66,8 @@ impl Modify for SecurityAddon {
         crate::server::routes::auth::auth_status,
         crate::server::routes::auth::auth_login,
         crate::server::routes::auth::auth_logout,
+        crate::server::routes::branding::branding_logo,
+        crate::server::routes::branding::branding_login_image,
         crate::server::routes::search::search,
         crate::server::routes::documents::documents,
         crate::server::routes::documents::delete_document,

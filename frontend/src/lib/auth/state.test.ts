@@ -10,11 +10,12 @@ describe("auth TEA update", () => {
 
     [model, cmds] = updateAuth(model, {
       type: "STATUS_LOADED",
-      status: { enabled: true, authenticated: false },
+      status: { enabled: true, authenticated: false, app_name: "Gulfi" },
     });
     expect(model.checked).toBe(true);
     expect(model.enabled).toBe(true);
     expect(model.authenticated).toBe(false);
+    expect(model.appName).toBe("Gulfi");
     expect(cmds).toEqual([]);
 
     // Empty password rejected locally
@@ -29,7 +30,7 @@ describe("auth TEA update", () => {
 
     [model, cmds] = updateAuth(model, {
       type: "LOGIN_SUCCEEDED",
-      status: { enabled: true, authenticated: true },
+      status: { enabled: true, authenticated: true, app_name: "Gulfi" },
     });
     expect(model.authenticated).toBe(true);
     expect(model.password).toBe("");

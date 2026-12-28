@@ -7,6 +7,7 @@ export interface AuthModel {
   checked: boolean;
   enabled: boolean;
   authenticated: boolean;
+  appName: string;
   password: string;
   isSubmitting: boolean;
   error: string | null;
@@ -33,6 +34,7 @@ export function initAuth(): UpdateResult<AuthModel, AuthCmd> {
       checked: false,
       enabled: false,
       authenticated: false,
+      appName: "Gulfi",
       password: "",
       isSubmitting: false,
       error: null,
@@ -50,6 +52,7 @@ export function updateAuth(model: AuthModel, msg: AuthMsg): UpdateResult<AuthMod
         checked: true,
         enabled: msg.status.enabled,
         authenticated: msg.status.authenticated,
+        appName: msg.status.app_name?.trim() || model.appName,
         error: null,
       });
 
@@ -85,6 +88,7 @@ export function updateAuth(model: AuthModel, msg: AuthMsg): UpdateResult<AuthMod
         checked: true,
         enabled: msg.status.enabled,
         authenticated: msg.status.authenticated,
+        appName: msg.status.app_name?.trim() || model.appName,
         password: "",
         isSubmitting: false,
         error: null,

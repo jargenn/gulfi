@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 680" width="960" height="680" fill="none">
+  <!-- App Window Background -->
+  <rect width="960" height="680" fill="#ffffff"/>
+
+  <!-- Top Tab Chrome -->
+  <rect width="960" height="52" fill="#f3f4f6"/>
+  <line x1="0" y1="52" x2="960" y2="52" stroke="#e5e7eb" stroke-width="1"/>
+
+  <!-- Brand in Chrome -->
+  <rect x="18" y="13" width="26" height="26" rx="6" fill="#2e7d52"/>
+  <circle cx="30" cy="25" r="4.5" stroke="#ffffff" stroke-width="2"/>
+  <path d="M33.5 28.5L37 32" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+  <text x="54" y="31" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700" fill="#111827">Gulfi</text>
+
+  <!-- Active Dataset Tab -->
+  <path d="M138 14C138 10.686 140.686 8 144 8H318C321.314 8 324 10.686 324 14V53H138V14Z" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/>
+  <rect x="139" y="51" width="184" height="3" fill="#ffffff"/>
+  <circle cx="158" cy="30" r="4" fill="#2e7d52"/>
+  <text x="170" y="35" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#111827">catalogo_productos</text>
+
+  <!-- Inactive Dataset Tab -->
+  <text x="348" y="35" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="500" fill="#667085">clientes_2026</text>
+  <text x="478" y="35" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="500" fill="#667085">expedientes</text>
+
+  <!-- Left Sidebar -->
+  <rect x="0" y="53" width="210" height="627" fill="#f7f8fa"/>
+  <line x1="210" y1="53" x2="210" y2="680" stroke="#e5e7eb" stroke-width="1"/>
+
+  <!-- Sidebar Active Item -->
+  <rect x="14" y="72" width="182" height="40" rx="8" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/>
+  <text x="30" y="97" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="600" fill="#111827">Búsqueda</text>
+  <circle cx="172" cy="91" r="5" stroke="#2e7d52" stroke-width="1.8"/>
+  <path d="M176 95L180 99" stroke="#2e7d52" stroke-width="1.8" stroke-linecap="round"/>
+
+  <!-- Sidebar Other Items -->
+  <text x="30" y="143" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="500" fill="#667085">Cargar</text>
+  <text x="30" y="187" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="500" fill="#667085">Favoritos</text>
+  <text x="30" y="231" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="500" fill="#667085">Historial</text>
+
+  <line x1="24" y1="590" x2="186" y2="590" stroke="#eef0f3" stroke-width="1"/>
+  <text x="30" y="625" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="500" fill="#667085">Configuración</text>
+
+  <!-- Main Workspace Header & Search Bar -->
+  <text x="246" y="96" font-family="system-ui, -apple-system, sans-serif" font-size="19" font-weight="700" fill="#111827">catalogo_productos</text>
+  <rect x="444" y="78" width="92" height="24" rx="12" fill="#edf7f1" stroke="#b7dfc6" stroke-width="1"/>
+  <text x="459" y="94" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#225e3d">12.480 filas</text>
+
+  <!-- Search Input + Button -->
+  <rect x="246" y="118" width="564" height="44" rx="8" fill="#ffffff" stroke="#d1d5db" stroke-width="1.2"/>
+  <text x="266" y="145" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" fill="#111827">rehabilitacion lumbar, categoria: kinesiologia</text>
+  <rect x="822" y="118" width="106" height="44" rx="8" fill="#2e7d52"/>
+  <text x="850" y="145" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="600" fill="#ffffff">Buscar</text>
+
+  <!-- Strategy Badges Row -->
+  <rect x="246" y="178" width="112" height="26" rx="13" fill="#d99b1e"/>
+  <text x="262" y="195" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#ffffff">Híbrida (RRF)</text>
+
+  <rect x="368" y="178" width="76" height="26" rx="13" fill="#29339b"/>
+  <text x="387" y="195" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#ffffff">FTS5</text>
+
+  <rect x="454" y="178" width="96" height="26" rx="13" fill="#2589bd"/>
+  <text x="470" y="195" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#ffffff">Semántica</text>
+
+  <text x="790" y="195" font-family="system-ui, -apple-system, sans-serif" font-size="12.5" fill="#667085">24 resultados · 14 ms</text>
+
+  <!-- Results Table Container -->
+  <rect x="246" y="222" width="682" height="418" rx="8" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/>
+
+  <!-- Table Header -->
+  <rect x="247" y="223" width="680" height="40" rx="7" fill="#f8f9fb"/>
+  <line x1="246" y1="263" x2="928" y2="263" stroke="#e5e7eb" stroke-width="1"/>
+  <text x="266" y="248" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#667085">CÓDIGO</text>
+  <text x="366" y="248" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#667085">DESCRIPCIÓN</text>
+  <text x="694" y="248" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#667085">CATEGORÍA</text>
+  <text x="836" y="248" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#667085">PUNTAJE</text>
+
+  <!-- Row 1 -->
+  <line x1="246" y1="322" x2="928" y2="322" stroke="#eef0f3" stroke-width="1"/>
+  <text x="266" y="297" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12.5" fill="#374151">KIN-0412</text>
+  <rect x="364" y="281" width="96" height="22" rx="4" fill="#fef3c7"/>
+  <text x="368" y="297" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#111827">Rehabilitación</text>
+  <text x="466" y="297" font-family="system-ui, -apple-system, sans-serif" font-size="13" fill="#111827">postural lumbar integral</text>
+  <rect x="694" y="281" width="96" height="24" rx="12" fill="#edf7f1"/>
+  <text x="708" y="297" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#225e3d">Kinesiología</text>
+  <text x="844" y="297" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12.5" font-weight="600" fill="#2e7d52">0.984</text>
+
+  <!-- Row 2 -->
+  <line x1="246" y1="382" x2="928" y2="382" stroke="#eef0f3" stroke-width="1"/>
+  <text x="266" y="357" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12.5" fill="#374151">KIN-0889</text>
+  <text x="366" y="357" font-family="system-ui, -apple-system, sans-serif" font-size="13" fill="#111827">Terapia manual de columna</text>
+  <rect x="536" y="341" width="52" height="22" rx="4" fill="#fef3c7"/>
+  <text x="541" y="357" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#111827">lumbar</text>
+  <rect x="694" y="341" width="96" height="24" rx="12" fill="#edf7f1"/>
+  <text x="708" y="357" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#225e3d">Kinesiología</text>
+  <text x="844" y="357" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12.5" font-weight="600" fill="#2e7d52">0.951</text>
+
+  <!-- Row 3 -->
+  <line x1="246" y1="442" x2="928" y2="442" stroke="#eef0f3" stroke-width="1"/>
+  <text x="266" y="417" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12.5" fill="#374151">FIS-0210</text>
+  <text x="366" y="417" font-family="system-ui, -apple-system, sans-serif" font-size="13" fill="#111827">Evaluación funcional y estabilidad core</text>
+  <rect x="694" y="401" width="96" height="24" rx="12" fill="#edf7f1"/>
+  <text x="708" y="417" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#225e3d">Kinesiología</text>
+  <text x="844" y="417" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12.5" font-weight="600" fill="#2e7d52">0.917</text>
+
+  <!-- Row 4 -->
+  <line x1="246" y1="502" x2="928" y2="502" stroke="#eef0f3" stroke-width="1"/>
+  <text x="266" y="477" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12.5" fill="#374151">KIN-1024</text>
+  <text x="366" y="477" font-family="system-ui, -apple-system, sans-serif" font-size="13" fill="#111827">Plan de fortalecimiento dorsal y cadera</text>
+  <rect x="694" y="461" width="96" height="24" rx="12" fill="#edf7f1"/>
+  <text x="708" y="477" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#225e3d">Kinesiología</text>
+  <text x="844" y="477" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12.5" font-weight="600" fill="#2e7d52">0.892</text>
+
+  <!-- Row 5 -->
+  <line x1="246" y1="562" x2="928" y2="562" stroke="#eef0f3" stroke-width="1"/>
+  <text x="266" y="537" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12.5" fill="#374151">KIN-1158</text>
+  <text x="366" y="537" font-family="system-ui, -apple-system, sans-serif" font-size="13" fill="#111827">Seguimiento de movilidad espinal activa</text>
+  <rect x="694" y="521" width="96" height="24" rx="12" fill="#edf7f1"/>
+  <text x="708" y="537" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#225e3d">Kinesiología</text>
+  <text x="844" y="537" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12.5" font-weight="600" fill="#2e7d52">0.864</text>
+
+  <!-- Row 6 -->
+  <text x="266" y="597" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12.5" fill="#374151">KIN-1302</text>
+  <text x="366" y="597" font-family="system-ui, -apple-system, sans-serif" font-size="13" fill="#111827">Control de evolución post-operatoria</text>
+  <rect x="694" y="581" width="96" height="24" rx="12" fill="#edf7f1"/>
+  <text x="708" y="597" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#225e3d">Kinesiología</text>
+  <text x="844" y="597" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12.5" font-weight="600" fill="#2e7d52">0.841</text>
+</svg>

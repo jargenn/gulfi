@@ -300,6 +300,7 @@ fn validate_and_build_settings(
         db_settings: DatabaseSettings { path: PathBuf::from(db_path) },
         auth_settings: current.auth_settings.clone(),
         tls_settings: current.tls_settings.clone(),
+        branding_settings: current.branding_settings.clone(),
     })
 }
 
@@ -437,6 +438,7 @@ pub async fn reset_runtime_config(
     let defaults = Settings {
         auth_settings: prev.auth_settings.clone(),
         tls_settings: prev.tls_settings.clone(),
+        branding_settings: prev.branding_settings.clone(),
         ..Settings::default()
     };
     let response = apply_settings_to_state(&app, &prev, defaults)?;

@@ -162,11 +162,41 @@ let
           };
         };
       };
+
+      branding_settings = lib.mkOption {
+        default = { };
+        description = "Login page branding image settings (falls back to embedded defaults when null).";
+        type = lib.types.submodule {
+          options = {
+            logo_path = lib.mkOption {
+              type = lib.types.nullOr lib.types.path;
+              default = null;
+              example = "/etc/gulfi/logo.png";
+              description = "Optional path to a custom logo image shown on the left side of the login page.";
+            };
+            login_image_path = lib.mkOption {
+              type = lib.types.nullOr lib.types.path;
+              default = null;
+              example = "/etc/gulfi/login-preview.png";
+              description = "Optional path to a custom showcase image shown on the right side of the login page.";
+            };
+          };
+        };
+      };
     };
   };
 
   tlsEnabled = cfg.settings.tls_settings.cert_path != null && cfg.settings.tls_settings.key_path != null;
   redirectPort = cfg.settings.tls_settings.redirect_http_port;
+  brandingReadOnlyPaths =
+    lib.optional (cfg.settings.branding_settings.logo_path != null) cfg.settings.branding_settings.logo_path
+    ++ lib.optional (cfg.settings.branding_settings.login_image_path != null) cfg.settings.branding_settings.login_image_path;
+  serviceReadOnlyPaths =
+    lib.optionals tlsEnabled [
+      cfg.settings.tls_settings.cert_path
+      cfg.settings.tls_settings.key_path
+    ]
+    ++ brandingReadOnlyPaths;
   needsLowPort =
     cfg.settings.app_settings.port < 1024
     || (redirectPort != null && redirectPort < 1024);
@@ -197,6 +227,18 @@ let
         else
           null;
       redirect_http_port = redirectPort;
+    };
+    branding_settings = {
+      logo_path =
+        if cfg.settings.branding_settings.logo_path != null then
+          toString cfg.settings.branding_settings.logo_path
+        else
+          null;
+      login_image_path =
+        if cfg.settings.branding_settings.login_image_path != null then
+          toString cfg.settings.branding_settings.login_image_path
+        else
+          null;
     };
   };
 
@@ -322,11 +364,8 @@ in
       // lib.optionalAttrs (cfg.environmentFile != null) {
         EnvironmentFile = cfg.environmentFile;
       }
-      // lib.optionalAttrs tlsEnabled {
-        ReadOnlyPaths = [
-          cfg.settings.tls_settings.cert_path
-          cfg.settings.tls_settings.key_path
-        ];
+      // lib.optionalAttrs (serviceReadOnlyPaths != [ ]) {
+        ReadOnlyPaths = serviceReadOnlyPaths;
       };
     };
 

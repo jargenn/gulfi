@@ -13,6 +13,40 @@
     "version": "1.5.0"
   },
   "paths": {
+    "/api/auth/branding/login-image": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`GET /api/auth/branding/login-image`",
+        "operationId": "branding_login_image",
+        "responses": {
+          "200": {
+            "description": "Configured login right-panel image or embedded default SVG",
+            "content": {
+              "image/svg+xml": {}
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/branding/logo": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`GET /api/auth/branding/logo`",
+        "operationId": "branding_logo",
+        "responses": {
+          "200": {
+            "description": "Configured login logo image or embedded default SVG",
+            "content": {
+              "image/svg+xml": {}
+            }
+          }
+        }
+      }
+    },
     "/api/auth/login": {
       "post": {
         "tags": [
@@ -1190,7 +1224,8 @@
         "type": "object",
         "required": [
           "enabled",
-          "authenticated"
+          "authenticated",
+          "app_name"
         ],
         "properties": {
           "enabled": {
@@ -1198,6 +1233,9 @@
           },
           "authenticated": {
             "type": "boolean"
+          },
+          "app_name": {
+            "type": "string"
           }
         }
       },
