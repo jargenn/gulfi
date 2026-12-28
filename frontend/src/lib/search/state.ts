@@ -60,6 +60,7 @@ export interface SearchModel {
   favoritePromptOpen: boolean;
   favoriteNameDraft: string;
   favoriteSaved: boolean;
+  isSavingFavorite: boolean;
 }
 
 export type SearchMsg =
@@ -400,6 +401,7 @@ export function initSearch(
     favoritePromptOpen: false,
     favoriteNameDraft: "",
     favoriteSaved: false,
+    isSavingFavorite: false,
   });
 }
 
@@ -521,6 +523,7 @@ export function updateSearch(
         favoritePromptOpen: false,
         favoriteNameDraft: "",
         favoriteSaved: false,
+        isSavingFavorite: false,
       };
       return withCmd(next, {
         type: "FETCH_SEARCH",
@@ -713,6 +716,7 @@ export function updateSearch(
         favoritePromptOpen: false,
         favoriteNameDraft: "",
         favoriteSaved: false,
+        isSavingFavorite: false,
       });
 
     case "DOWNLOAD_CSV_REQUESTED": {
@@ -758,9 +762,13 @@ export function updateSearch(
         ...model,
         favoritePromptOpen: false,
         favoriteNameDraft: "",
+        isSavingFavorite: false,
       });
 
     case "SAVE_FAVORITE_CONFIRMED": {
+      if (model.isSavingFavorite) {
+        return noCmd(model);
+      }
       const exported = buildExportSelection(model);
       if (!model.doc || exported.flatValues.length === 0) {
         return noCmd(model);
@@ -768,7 +776,7 @@ export function updateSearch(
       const sanitized = model.favoriteNameDraft.replace(/[^a-zA-Z0-9_\-\s]/g, "").trim();
       if (!sanitized) return noCmd(model);
       return withCmd(
-        { ...model, favoritePromptOpen: false, favoriteNameDraft: "" },
+        { ...model, isSavingFavorite: true, error: null },
         {
           type: "SAVE_FAVORITE",
           doc: model.doc,
@@ -780,11 +788,18 @@ export function updateSearch(
     }
 
     case "SAVE_FAVORITE_SUCCEEDED":
-      return noCmd({ ...model, favoriteSaved: true });
+      return noCmd({
+        ...model,
+        isSavingFavorite: false,
+        favoritePromptOpen: false,
+        favoriteNameDraft: "",
+        favoriteSaved: true,
+      });
 
     case "SAVE_FAVORITE_FAILED":
       return noCmd({
         ...model,
+        isSavingFavorite: false,
         error: msg.error,
       });
   }

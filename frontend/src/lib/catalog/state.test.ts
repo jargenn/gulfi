@@ -67,7 +67,7 @@ describe("catalog TEA update", () => {
 
   // ui[verify catalog.format.labels-and-sizes]
   it("formats Spanish index mode labels and byte sizes", () => {
-    expect(indexModeLabel(makeDoc("a", 10, 10))).toBe("FTS + Vectores");
+    expect(indexModeLabel(makeDoc("a", 10, 10))).toBe("Búsqueda vectorial disponible");
     expect(indexModeLabel(makeDoc("b", 10, 0))).toBe("Solo FTS");
     expect(indexModeLabel(makeDoc("c", 0, 10))).toBe("Solo Vectores");
     expect(indexModeLabel(makeDoc("d", 0, 0))).toBe("Sin índice");

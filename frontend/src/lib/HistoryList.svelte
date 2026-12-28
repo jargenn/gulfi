@@ -1,6 +1,6 @@
 <script lang="ts">
 import Empty from "./Empty.svelte";
-import { buildHistorySearchUrl } from "./history/state";
+import { buildHistorySearchUrl, filterHistoryItems } from "./history/state";
 import type { History } from "./api/types";
 import { getBgColor } from "./utils";
 
@@ -21,19 +21,27 @@ const strategyLabels = {
 };
 
 let expandedIds = $state<number[]>([]);
-let filterText = $state("");
+let queryFilter = $state("");
+let strategyFilter = $state<"" | History["strategy"]>("");
+let dateFilter = $state("");
 
-const filteredItems = $derived.by(() => {
-	const needle = filterText.trim().toLowerCase();
-	if (!needle) return items;
-	return items.filter(
-		(item) =>
-			item.query.toLowerCase().includes(needle) ||
-			(item.filters ?? "").toLowerCase().includes(needle) ||
-			strategyLabels[item.strategy].toLowerCase().includes(needle) ||
-			item.fecha.toLowerCase().includes(needle),
-	);
-});
+const hasActiveFilters = $derived(
+	Boolean(queryFilter.trim() || strategyFilter || dateFilter.trim()),
+);
+
+const filteredItems = $derived(
+	filterHistoryItems(items, {
+		query: queryFilter,
+		strategy: strategyFilter,
+		date: dateFilter,
+	}),
+);
+
+function clearFilters() {
+	queryFilter = "";
+	strategyFilter = "";
+	dateFilter = "";
+}
 
 function isExpanded(id: number): boolean {
 	return expandedIds.includes(id);
@@ -79,48 +87,97 @@ function semanticPercent(item: History): number {
 					{items.length === 1 ? "búsqueda" : "búsquedas"}
 				</span>
 			</div>
-
-			<div class="header-right">
-				<div class="filter-box">
-					<svg
-						class="filter-icon"
-						xmlns="http://www.w3.org/2000/svg"
-						width="14"
-						height="14"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<circle cx="11" cy="11" r="8" />
-						<path d="m21 21-4.3-4.3" />
-					</svg>
-					<input
-						type="text"
-						class="filter-input"
-						placeholder="Filtrar historial..."
-						aria-label="Filtrar historial"
-						bind:value={filterText}
-					/>
-				</div>
-			</div>
 		</header>
 
 		<div class="history-table-viewport">
 			<table class="history-table">
 				<thead>
-					<tr>
+					<tr class="header-row">
 						<th scope="col" class="expand-col" aria-label="Expandir"></th>
 						<th scope="col">Búsqueda</th>
 						<th scope="col" class="strategy-col">Estrategia</th>
 						<th scope="col" class="date-col">Fecha</th>
 						<th scope="col" class="actions-col">Acciones</th>
 					</tr>
+					<tr class="filter-row">
+						<th class="expand-col" aria-hidden="true"></th>
+						<th>
+							<div class="col-filter-wrap">
+								<svg
+									class="col-filter-icon"
+									xmlns="http://www.w3.org/2000/svg"
+									width="13"
+									height="13"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+									aria-hidden="true"
+								>
+									<circle cx="11" cy="11" r="8" />
+									<path d="m21 21-4.3-4.3" />
+								</svg>
+								<input
+									type="text"
+									class="col-filter-input with-icon"
+									placeholder="Filtrar búsqueda o filtros..."
+									aria-label="Filtrar por búsqueda"
+									bind:value={queryFilter}
+								/>
+							</div>
+						</th>
+						<th class="strategy-col">
+							<select
+								class="col-filter-select"
+								aria-label="Filtrar por estrategia"
+								bind:value={strategyFilter}
+							>
+								<option value="">Todas</option>
+								<option value="Fts">{strategyLabels.Fts}</option>
+								<option value="ReciprocalRankFusion">
+									{strategyLabels.ReciprocalRankFusion}
+								</option>
+							</select>
+						</th>
+						<th class="date-col">
+							<input
+								type="text"
+								class="col-filter-input"
+								placeholder="Filtrar fecha..."
+								aria-label="Filtrar por fecha"
+								bind:value={dateFilter}
+							/>
+						</th>
+						<th class="actions-col">
+							{#if hasActiveFilters}
+								<button
+									type="button"
+									class="clear-filters-btn"
+									onclick={clearFilters}
+								>
+									Limpiar
+								</button>
+							{/if}
+						</th>
+					</tr>
 				</thead>
 				<tbody>
+					{#if filteredItems.length === 0}
+						<tr class="empty-filter-row">
+							<td colspan="5" class="empty-filter-cell">
+								<span>No hay búsquedas que coincidan con los filtros.</span>
+								<button
+									type="button"
+									class="clear-filters-btn"
+									onclick={clearFilters}
+								>
+									Limpiar filtros
+								</button>
+							</td>
+						</tr>
+					{/if}
 					{#each filteredItems as item (item.id)}
 						{@const expanded = isExpanded(item.id)}
 						<tr
@@ -235,7 +292,7 @@ function semanticPercent(item: History): number {
 
 		<footer class="history-footer">
 			<span>
-				{#if filterText.trim()}
+				{#if hasActiveFilters}
 					Mostrando {filteredItems.length} de {items.length}
 					{items.length === 1 ? "búsqueda" : "búsquedas"}
 				{:else}
@@ -300,41 +357,6 @@ function semanticPercent(item: History): number {
 	font-variant-numeric: tabular-nums;
 }
 
-.filter-box {
-	display: flex;
-	align-items: center;
-	gap: 0.45rem;
-	height: 38px;
-	width: 18rem;
-	max-width: 100%;
-	padding: 0 0.7rem;
-	background: var(--surface-subtle);
-	border: 1px solid var(--border-subtle);
-	border-radius: 8px;
-}
-
-.filter-box:focus-within {
-	background: var(--surface-canvas);
-	border-color: var(--my-green);
-	box-shadow: 0 0 0 2px rgba(46, 125, 82, 0.12);
-}
-
-.filter-icon {
-	color: var(--text-muted);
-	flex-shrink: 0;
-}
-
-.filter-input {
-	flex: 1;
-	min-width: 0;
-	border: none !important;
-	background: transparent !important;
-	box-shadow: none !important;
-	padding: 0 !important;
-	font-size: 0.94rem;
-	color: var(--text-primary);
-}
-
 .history-table-viewport {
 	flex: 1;
 	min-height: 0;
@@ -350,18 +372,87 @@ function semanticPercent(item: History): number {
 	font-variant-numeric: tabular-nums;
 }
 
-.history-table thead th {
+.history-table thead {
 	position: sticky;
 	top: 0;
 	z-index: 4;
+}
+
+.history-table thead .header-row th {
 	text-align: left;
-	padding: 0.65rem 0.9rem;
+	padding: 0.65rem 0.9rem 0.45rem;
 	font-size: 0.86rem;
 	font-weight: 600;
 	color: var(--text-secondary);
 	background: var(--surface-subtle);
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--border-hairline);
 	white-space: nowrap;
+}
+
+.history-table thead .filter-row th {
+	text-align: left;
+	padding: 0.4rem 0.9rem 0.55rem;
+	background: var(--surface-subtle);
+	border-bottom: 1px solid var(--border-subtle);
+	vertical-align: middle;
+}
+
+.col-filter-wrap {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+
+.col-filter-icon {
+	position: absolute;
+	left: 0.55rem;
+	color: var(--text-muted);
+	pointer-events: none;
+}
+
+.col-filter-input,
+.col-filter-select {
+	height: 30px;
+	padding: 0 0.55rem;
+	font-size: 0.84rem;
+	font-weight: 400;
+	border-radius: 6px;
+	background: var(--surface-canvas);
+}
+
+.col-filter-input.with-icon {
+	padding-left: 1.8rem;
+}
+
+.clear-filters-btn {
+	height: 28px;
+	padding: 0 0.6rem;
+	border: 1px solid var(--border-subtle);
+	border-radius: 6px;
+	background: var(--surface-canvas);
+	color: var(--text-secondary);
+	font-size: 0.8rem;
+	font-weight: 500;
+	cursor: pointer;
+	transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.clear-filters-btn:hover {
+	background: var(--surface-hover);
+	border-color: var(--border-strong);
+	color: var(--text-primary);
+}
+
+.empty-filter-cell {
+	padding: 2rem 1rem;
+	text-align: center;
+	color: var(--text-muted);
+	font-size: 0.92rem;
+	border-bottom: 1px solid var(--border-hairline);
+}
+
+.empty-filter-cell .clear-filters-btn {
+	margin-left: 0.6rem;
 }
 
 .expand-col,

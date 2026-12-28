@@ -26,6 +26,10 @@ check-ui: api-client
     pnpm --dir frontend run check
     pnpm --dir frontend run typecheck
 
+# Run the Svelte dev server proxying /api to a running gulfi backend
+dev-ui backend="http://127.0.0.1:3000":
+    GULFI_BACKEND_URL={{backend}} pnpm --dir frontend run dev
+
 setup-hooks:
     git config core.hooksPath .githooks
     chmod +x .githooks/pre-commit

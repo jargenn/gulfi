@@ -1,3 +1,4 @@
+use crate::ingest::JsonIngestError;
 use crate::query::ParsingError;
 use axum::{
     Json,
@@ -43,7 +44,11 @@ pub enum HttpError {
     AuthError { msg: String, err: String },
     MissingDocument { msg: String },
     InvalidInput { msg: String },
+    StructuredInvalidInput { code: &'static str, msg: String, params: Option<serde_json::Value> },
+    InvalidJson { msg: String, params: Option<serde_json::Value> },
+    Conflict { code: &'static str, msg: String, params: Option<serde_json::Value> },
     ServiceUnavailable { msg: String },
+    EmbeddingError { msg: String },
     Internal { err: String },
     BadRequest { message: String, valid_fields: Vec<String>, invalid_fields: Vec<String> },
     Parsing(ParsingError),
@@ -51,7 +56,26 @@ pub enum HttpError {
 
 impl HttpError {
     pub fn from_report(err: &Report) -> Self {
-        error!(error = %err, root_cause = %err.root_cause(), "HTTP handler error");
+        if let Some(rusqlite::Error::SqliteFailure(sqlite_err, detail)) =
+            err.chain().find_map(|cause| cause.downcast_ref::<rusqlite::Error>())
+        {
+            error!(
+                error = %err,
+                root_cause = %err.root_cause(),
+                sqlite_code = ?sqlite_err.code,
+                sqlite_extended_code = sqlite_err.extended_code.get(),
+                sqlite_detail = ?detail,
+                chain = ?err,
+                "HTTP handler SQLite error"
+            );
+        } else {
+            error!(
+                error = %err,
+                root_cause = %err.root_cause(),
+                chain = ?err,
+                "HTTP handler error"
+            );
+        }
 
         if let Some(bt) =
             err.context().downcast_ref::<color_eyre::Handler>().and_then(|h| h.backtrace())
@@ -78,8 +102,99 @@ impl HttpError {
         HttpError::InvalidInput { msg: message.into() }
     }
 
+    pub fn structured_invalid_input(
+        code: &'static str,
+        message: impl Into<String>,
+        params: Option<serde_json::Value>,
+    ) -> Self {
+        HttpError::StructuredInvalidInput { code, msg: message.into(), params }
+    }
+
+    pub fn invalid_json(message: impl Into<String>, params: Option<serde_json::Value>) -> Self {
+        HttpError::InvalidJson { msg: message.into(), params }
+    }
+
+    /// Converts an ingestion `eyre::Report` into a structured `HttpError`, downcasting
+    /// typed `JsonIngestError` variants into machine-readable `code` + `params` payloads.
+    pub fn from_ingest_report(err: &eyre::Report) -> Self {
+        if let Some(json_err) = err.chain().find_map(|c| c.downcast_ref::<JsonIngestError>()) {
+            let msg = json_err.to_string();
+            return match json_err {
+                JsonIngestError::ObjectInsteadOfArray { label } => Self::structured_invalid_input(
+                    "json_object_instead_of_array",
+                    msg,
+                    Some(json!({ "file": label })),
+                ),
+                JsonIngestError::ExpectedArray { label, .. }
+                | JsonIngestError::NonObjectElement { label } => Self::structured_invalid_input(
+                    "json_expected_array_of_objects",
+                    msg,
+                    Some(json!({ "file": label })),
+                ),
+                JsonIngestError::JsonSyntax { label, path, line, column, .. } => {
+                    Self::structured_invalid_input(
+                        "json_parse_error",
+                        msg,
+                        Some(json!({
+                            "file": label,
+                            "path": path,
+                            "line": line,
+                            "column": column,
+                        })),
+                    )
+                }
+                JsonIngestError::JsonlSyntax { label, line, path, column, .. } => {
+                    Self::structured_invalid_input(
+                        "jsonl_parse_error",
+                        msg,
+                        Some(json!({
+                            "file": label,
+                            "line": line,
+                            "path": path,
+                            "column": column,
+                        })),
+                    )
+                }
+                JsonIngestError::JsonlNonObject { label, line } => Self::structured_invalid_input(
+                    "jsonl_expected_object",
+                    msg,
+                    Some(json!({
+                        "file": label,
+                        "line": line,
+                    })),
+                ),
+            };
+        }
+
+        Self::invalid_input(format!("{err:#}"))
+    }
+
+    pub fn conflict(
+        code: &'static str,
+        message: impl Into<String>,
+        params: Option<serde_json::Value>,
+    ) -> Self {
+        HttpError::Conflict { code, msg: message.into(), params }
+    }
+
     pub fn service_unavailable(message: impl Into<String>) -> Self {
         HttpError::ServiceUnavailable { msg: message.into() }
+    }
+
+    pub fn client_message(&self) -> String {
+        match self {
+            HttpError::Internal { .. } => "Internal server error".to_owned(),
+            HttpError::AuthError { msg, err } => format!("{msg}{err}"),
+            HttpError::MissingDocument { msg }
+            | HttpError::InvalidInput { msg }
+            | HttpError::StructuredInvalidInput { msg, .. }
+            | HttpError::InvalidJson { msg, .. }
+            | HttpError::Conflict { msg, .. }
+            | HttpError::ServiceUnavailable { msg }
+            | HttpError::EmbeddingError { msg } => msg.clone(),
+            HttpError::BadRequest { message, .. } => message.clone(),
+            HttpError::Parsing(parsing_error) => parsing_error.to_string(),
+        }
     }
 
     pub fn code(&self) -> &'static str {
@@ -87,7 +202,12 @@ impl HttpError {
             HttpError::AuthError { .. } => "auth_error",
             HttpError::MissingDocument { .. } => "missing_document",
             HttpError::InvalidInput { .. } => "invalid_input",
+            HttpError::StructuredInvalidInput { code, .. } | HttpError::Conflict { code, .. } => {
+                code
+            }
+            HttpError::InvalidJson { .. } => "invalid_json",
             HttpError::ServiceUnavailable { .. } => "service_unavailable",
+            HttpError::EmbeddingError { .. } => "embedding_error",
             HttpError::Internal { .. } => "internal_error",
             HttpError::BadRequest { .. } => "invalid_fields",
             HttpError::Parsing(ParsingError::InvalidToken(_)) => "invalid_token",
@@ -100,6 +220,9 @@ impl HttpError {
 
     pub fn error_params(&self) -> Option<serde_json::Value> {
         match self {
+            HttpError::StructuredInvalidInput { params, .. }
+            | HttpError::InvalidJson { params, .. }
+            | HttpError::Conflict { params, .. } => params.clone(),
             HttpError::BadRequest { valid_fields, invalid_fields, .. } => Some(json!({
                 "valid_fields": valid_fields,
                 "invalid_fields": invalid_fields,
@@ -128,7 +251,13 @@ impl_from!(std::io::Error);
 impl_from!(serde_urlencoded::de::Error);
 impl_from!(serde_json::Error);
 impl_from!(rusqlite::Error);
-impl_from!(CacheError);
+
+impl From<CacheError> for HttpError {
+    fn from(err: CacheError) -> Self {
+        error!(error = %err, "Embedding generation error");
+        HttpError::EmbeddingError { msg: err.to_string() }
+    }
+}
 
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
@@ -136,8 +265,19 @@ impl IntoResponse for HttpError {
         let code = self.code();
         let params = self.error_params();
         match &self {
-            HttpError::Internal { err } => error!(code, err = %err, "HTTP 500 error"),
-            other => warn!(code, err = %other, "HTTP 4xx error"),
+            HttpError::Internal { err } => {
+                error!(status = 500, code, params = ?params, err = %err, "HTTP 500 error");
+            }
+            HttpError::Conflict { msg, .. } => {
+                warn!(status = 409, code, params = ?params, err = %msg, "HTTP 409 conflict");
+            }
+            HttpError::ServiceUnavailable { msg } => {
+                warn!(status = 503, code, err = %msg, "HTTP 503 service unavailable");
+            }
+            HttpError::EmbeddingError { msg } => {
+                error!(status = 502, code, err = %msg, "HTTP 502 embedding provider error");
+            }
+            other => warn!(status = 400, code, params = ?params, err = %other, "HTTP 4xx error"),
         }
         match self {
             HttpError::MissingDocument { msg } => (
@@ -150,11 +290,29 @@ impl IntoResponse for HttpError {
                     .into_response()
             }
 
+            HttpError::StructuredInvalidInput { msg, params, .. }
+            | HttpError::InvalidJson { msg, params } => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": code, "err": msg, "params": params, "date": date })),
+            )
+                .into_response(),
+
+            HttpError::Conflict { msg, params, .. } => (
+                StatusCode::CONFLICT,
+                Json(json!({ "code": code, "err": msg, "params": params, "date": date })),
+            )
+                .into_response(),
+
             HttpError::ServiceUnavailable { msg } => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(json!({ "code": code, "err": msg, "date": date })),
             )
                 .into_response(),
+
+            HttpError::EmbeddingError { msg } => {
+                (StatusCode::BAD_GATEWAY, Json(json!({ "code": code, "err": msg, "date": date })))
+                    .into_response()
+            }
 
             HttpError::AuthError { msg, err } => (
                 StatusCode::BAD_REQUEST,
@@ -240,7 +398,11 @@ impl fmt::Display for HttpError {
             HttpError::AuthError { msg, err } => format!("{msg}{err}"),
             HttpError::MissingDocument { msg }
             | HttpError::InvalidInput { msg }
-            | HttpError::ServiceUnavailable { msg } => msg.to_owned(),
+            | HttpError::StructuredInvalidInput { msg, .. }
+            | HttpError::InvalidJson { msg, .. }
+            | HttpError::Conflict { msg, .. }
+            | HttpError::ServiceUnavailable { msg }
+            | HttpError::EmbeddingError { msg } => msg.to_owned(),
             HttpError::Internal { err } => err.to_owned(),
             HttpError::BadRequest { message, .. } => message.to_owned(),
             HttpError::Parsing(parsing_error) => parsing_error.to_string(),

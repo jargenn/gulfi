@@ -1,6 +1,9 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
+use argon2::{
+    Argon2,
+    password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
+};
 use axum::{
     Json,
     body::Body,
@@ -11,14 +14,16 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use eyre::{Result, eyre};
-use rand::RngCore;
+use rand::Rng;
 use rusqlite::params;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::warn;
 
-use crate::server::{configuration::AuthSettings, into_http::HttpError, startup::ServerState};
+use crate::server::{
+    configuration::AuthSettings, extractors::AppJson, into_http::HttpError, startup::ServerState,
+};
 
 pub const SESSION_COOKIE_NAME: &str = "gulfi_session";
 
@@ -50,12 +55,8 @@ impl AuthRuntime {
                 Some(raw.to_owned())
             }
             Some(raw) => {
-                let mut salt_bytes = [0u8; 16];
-                rand::rng().fill_bytes(&mut salt_bytes);
-                let salt = SaltString::encode_b64(&salt_bytes)
-                    .map_err(|err| eyre!("Failed to encode Argon2 salt: {err}"))?;
                 let hash = Argon2::default()
-                    .hash_password(raw.as_bytes(), &salt)
+                    .hash_password(raw.as_bytes())
                     .map_err(|err| eyre!("Failed to hash configured admin password: {err}"))?
                     .to_string();
                 Some(hash)
@@ -289,7 +290,7 @@ pub async fn auth_status(
 pub async fn auth_login(
     State(app): State<ServerState>,
     headers: HeaderMap,
-    Json(payload): Json<LoginRequest>,
+    AppJson(payload): AppJson<LoginRequest>,
 ) -> Result<Response, HttpError> {
     if !app.auth.is_enabled() {
         return Ok((

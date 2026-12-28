@@ -1,8 +1,9 @@
+use crate::server::extractors::AppJson;
 use crate::server::views::{format_display_timestamp, parse_sqlite_timestamp};
 use axum::Json;
 use axum::extract::Path;
 use axum::extract::Query;
-use eyre::{Result, eyre};
+use eyre::Result;
 use serde::Serialize;
 use serde_json::json;
 use std::collections::HashMap;
@@ -45,6 +46,12 @@ pub struct Resultados {
 #[allow(dead_code)]
 pub struct FavoritesListResponse {
     pub favoritos: Vec<Resultados>,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct FavoriteSavedResponse {
+    pub message: String,
+    pub nombre: String,
 }
 
 #[utoipa::path(
@@ -172,18 +179,24 @@ pub struct Busquedas {
     request_body = FavParams,
     security(("cookie_auth" = []), ("bearer_auth" = [])),
     responses(
-        (status = 200, description = "Favorite saved", body = String),
+        (status = 200, description = "Favorite saved", body = FavoriteSavedResponse),
         (status = 400, description = "Document not found or invalid query", body = crate::server::into_http::ApiErrorResponse),
-        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse)
+        (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse),
+        (status = 409, description = "Favorite name already exists in dataset", body = crate::server::into_http::ApiErrorResponse)
     )
 )]
 #[tracing::instrument(skip(app), name = "favorites.add")]
 pub async fn add_favoritos(
     Path(doc): Path<String>,
     State(app): State<ServerState>,
-    Json(payload): Json<FavParams>,
-) -> Result<(StatusCode, String), HttpError> {
-    let nombre = payload.nombre.replace(|c: char| c.is_whitespace(), "_");
+    AppJson(payload): AppJson<FavParams>,
+) -> Result<(StatusCode, Json<FavoriteSavedResponse>), HttpError> {
+    let raw_nombre = payload.nombre.trim().to_string();
+    if raw_nombre.is_empty() {
+        return Err(HttpError::invalid_input("Favorite name cannot be empty."));
+    }
+    let nombre = raw_nombre.replace(|c: char| c.is_whitespace(), "_");
+    let saved_nombre = nombre.clone();
     let data = payload.data.join(", ");
     let busquedas = payload.busquedas;
 
@@ -231,12 +244,43 @@ pub async fn add_favoritos(
             "insert into favoritos (nombre, data, doc, busquedas, tipos, detalles, timestamp) values (?,?,?,?,?,?,datetime('now', 'localtime'))",
         )?;
 
-        statement.execute(params![nombre, data, doc, queries, tipos, detalles])?;
+        if let Err(err) = statement.execute(params![nombre, data, doc, queries, tipos, detalles]) {
+            if let rusqlite::Error::SqliteFailure(sqlite_err, ref detail) = err
+                && (sqlite_err.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                    || sqlite_err.code == rusqlite::ErrorCode::ConstraintViolation)
+            {
+                tracing::warn!(
+                    doc = %doc,
+                    raw_name = %raw_nombre,
+                    normalized_name = %nombre,
+                    sqlite_code = ?sqlite_err.code,
+                    sqlite_extended_code = sqlite_err.extended_code.get(),
+                    sqlite_detail = ?detail,
+                    "Duplicate favorite name rejected"
+                );
+                return Err(HttpError::conflict(
+                    "duplicate_favorite",
+                    format!("A favorite named '{nombre}' already exists in dataset '{doc}'."),
+                    Some(json!({
+                        "doc": doc,
+                        "nombre": nombre,
+                        "raw_name": raw_nombre,
+                    })),
+                ));
+            }
+            return Err(err.into());
+        }
         Ok(())
     })
     .await?;
 
-    Ok((StatusCode::OK, "Busqueda añadida a favoritos exitosamente!".to_string()))
+    Ok((
+        StatusCode::OK,
+        Json(FavoriteSavedResponse {
+            message: "Busqueda añadida a favoritos exitosamente!".to_string(),
+            nombre: saved_nombre,
+        }),
+    ))
 }
 
 #[utoipa::path(
@@ -261,7 +305,7 @@ pub async fn delete_favoritos(
     Query(params): Query<HashMap<String, String>>,
 ) -> Result<StatusCode, HttpError> {
     let Some(nombre) = params.get("nombre").cloned() else {
-        return Err(HttpError::from_report(&eyre!("No se encuentra el parametro 'nombre'.")));
+        return Err(HttpError::invalid_input("Missing required query parameter 'nombre'."));
     };
     debug!(?nombre);
 

@@ -39,10 +39,8 @@ allow = [
     "MIT",
     "GPL-3.0-only",
     "MPL-2.0",
-    "CDLA-Permissive-2.0",
     "ISC",
     "Apache-2.0",
-    "BSD-2-Clause",
     "BSD-3-Clause",
     "Unicode-3.0",
     "Zlib",
@@ -149,6 +147,11 @@ deny = [
 skip = [
     #"ansi_term@0.11.0",
     #{ crate = "ansi_term@0.11.0", reason = "you can specify a reason why it can't be updated/removed" },
+    { crate = "getrandom@0.2.17", reason = "Required by ring 0.17 (rustls crypto provider)" },
+    { crate = "hashlink@0.11.1", reason = "Required by config 0.15 -> yaml-rust2 0.11; rusqlite 0.44 uses hashlink 0.12" },
+    { crate = "hashbrown@0.16.1", reason = "Transitive via hashlink 0.11 (config -> yaml-rust2); indexmap/hashlink 0.12 use hashbrown 0.17" },
+    { crate = "windows-link@0.2.1", reason = "Upstream windows-rs migration (backtrace, parking_lot_core, windows-sys 0.61 vs tokio/windows-sys 0.101)" },
+    { crate = "windows-sys@0.61.2", reason = "Upstream windows-rs migration (mio, socket2, errno, nu-ansi-term, tempfile vs anstream, rustix)" },
 ]
 # Similarly to `skip` allows you to skip certain crates during duplicate
 # detection. Unlike skip, it also includes the entire tree of transitive

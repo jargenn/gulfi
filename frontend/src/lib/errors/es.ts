@@ -41,15 +41,51 @@ export interface ApiErrorPayload {
   msg?: string;
   error?: string;
   message?: string;
+  date?: string;
   valid_fields?: string[];
   invalid_fields?: string[];
   token?: string;
 }
 
+function contextPrefix(fallback: FallbackKey): string {
+  if (fallback === "unknown" || fallback === "network") return "";
+  return `${FALLBACK_ES[fallback]} `;
+}
+
+export function formatHttpStatusError(status: number, fallback: FallbackKey = "unknown"): string {
+  const prefix = contextPrefix(fallback);
+  switch (status) {
+    case 401:
+      return "Sesión expirada o sin autorización. Iniciá sesión de nuevo.";
+    case 403:
+      return "No tenés permisos para realizar esta acción.";
+    case 404:
+      return `${prefix}El recurso solicitado no existe.`;
+    case 408:
+      return `${prefix}La solicitud tardó demasiado (tiempo de espera agotado).`;
+    case 413:
+      return `${prefix}El archivo o solicitud supera el tamaño máximo permitido.`;
+    case 415:
+      return `${prefix}El formato de la solicitud no es compatible.`;
+    case 422:
+      return `${prefix}Los datos enviados no son válidos.`;
+    case 429:
+      return "Demasiadas solicitudes. Esperá unos segundos e intentalo de nuevo.";
+    case 500:
+      return `${prefix}Error interno del servidor. Intentalo más tarde.`;
+    case 502:
+    case 503:
+    case 504:
+      return `${prefix}El servidor no está disponible en este momento. Intentalo más tarde.`;
+    default:
+      return status > 0 ? `${FALLBACK_ES[fallback]} (HTTP ${status})` : FALLBACK_ES[fallback];
+  }
+}
+
 // ui[impl errors.es.csv-utf8-location]
-export function translateRawDetail(raw: string): string {
+export function tryTranslateRawDetail(raw: string): string | null {
   const text = raw.replace(/^HttpError:\s*/i, "").trim();
-  if (!text) return "";
+  if (!text) return null;
 
   // CSV UTF-8 encoding error
   const csvUtf8 = text.match(
@@ -81,14 +117,6 @@ export function translateRawDetail(raw: string): string {
     return `Error de CSV en '${file}' (delimitador ${delim})${loc}: ${detail}`;
   }
 
-  // JSON parse error
-  const jsonErr = text.match(/Failed to parse JSON input '([^']+)' at '([^']*)': (.+)$/i);
-  if (jsonErr) {
-    const [, file, path, detail] = jsonErr;
-    const at = path ? ` en '${path}'` : "";
-    return `Error al leer el JSON '${file}'${at}: ${detail}`;
-  }
-
   if (/At least one 'file' part/i.test(text)) {
     return "Debés seleccionar al menos un archivo (.csv, .tsv, .json, .jsonl o .ndjson).";
   }
@@ -113,20 +141,26 @@ export function translateRawDetail(raw: string): string {
     return "El formato del archivo JSON no es válido para cargar.";
   }
 
-  return text;
+  return null;
+}
+
+export function translateRawDetail(raw: string, fallback: FallbackKey = "unknown"): string {
+  return tryTranslateRawDetail(raw) ?? FALLBACK_ES[fallback];
 }
 
 export function formatErrorCode(
   payload: ApiErrorPayload,
   fallback: FallbackKey = "unknown",
+  status?: number,
 ): string {
   const raw = payload.err ?? payload.msg ?? payload.error ?? payload.message ?? "";
   const code = payload.code ?? payload.type;
   const params = payload.params ?? {};
+  const prefix = contextPrefix(fallback);
 
   switch (code) {
     case "missing_document":
-      return raw ? translateRawDetail(raw) : "El dataset seleccionado no existe.";
+      return (raw && tryTranslateRawDetail(raw)) || "El dataset seleccionado no existe.";
 
     // ui[impl errors.es.invalid-fields]
     case "invalid_fields": {
@@ -163,19 +197,99 @@ export function formatErrorCode(
         : "Falta el nombre de la columna en el filtro de búsqueda.";
     }
 
+    case "json_object_instead_of_array": {
+      const file = typeof params.file === "string" ? params.file : undefined;
+      return file
+        ? `El archivo JSON '${file}' comienza con un objeto ({...}) en lugar de un array ([{...}]). Envolvé los registros en un array JSON o usá formato .jsonl (un objeto por línea).`
+        : "El archivo JSON comienza con un objeto ({...}) en lugar de un array ([{...}]). Envolvé los registros en un array JSON o usá formato .jsonl.";
+    }
+
+    case "json_expected_array_of_objects": {
+      const file = typeof params.file === "string" ? params.file : undefined;
+      return file
+        ? `El archivo JSON '${file}' debe contener un array de objetos (por ejemplo: [{"campo": "valor"}]).`
+        : 'El archivo JSON debe contener un array de objetos (por ejemplo: [{"campo": "valor"}]).';
+    }
+
+    case "json_parse_error": {
+      const file = typeof params.file === "string" ? params.file : undefined;
+      const path = typeof params.path === "string" && params.path !== "." ? params.path : undefined;
+      const line = typeof params.line === "number" && params.line > 0 ? params.line : undefined;
+      const column =
+        typeof params.column === "number" && params.column > 0 ? params.column : undefined;
+      const filePart = file ? ` '${file}'` : "";
+      const pathPart = path ? ` en '${path}'` : "";
+      const locPart = line ? ` (línea ${line}${column ? `, columna ${column}` : ""})` : "";
+      return `Error de sintaxis en el archivo JSON${filePart}${pathPart}${locPart}: revisá que el JSON esté bien formado.`;
+    }
+
+    case "jsonl_parse_error": {
+      const file = typeof params.file === "string" ? params.file : undefined;
+      const line = typeof params.line === "number" && params.line > 0 ? params.line : undefined;
+      const path = typeof params.path === "string" && params.path !== "." ? params.path : undefined;
+      const column =
+        typeof params.column === "number" && params.column > 0 ? params.column : undefined;
+      const filePart = file ? ` '${file}'` : "";
+      const linePart = line ? ` en la línea ${line}` : "";
+      const pathPart = path ? ` en '${path}'` : "";
+      const colPart = column ? ` (columna ${column})` : "";
+      return `Error de sintaxis en el JSONL${filePart}${linePart}${pathPart}${colPart}: revisá que cada línea sea un objeto JSON válido.`;
+    }
+
+    case "jsonl_expected_object": {
+      const file = typeof params.file === "string" ? params.file : undefined;
+      const line = typeof params.line === "number" && params.line > 0 ? params.line : undefined;
+      const linePart = line ? `La línea ${line}` : "Cada línea";
+      const filePart = file ? ` del archivo JSONL '${file}'` : " del archivo JSONL";
+      return `${linePart}${filePart} debe ser un objeto JSON (por ejemplo: {"campo": "valor"}).`;
+    }
+
+    case "invalid_json": {
+      const path = typeof params.path === "string" && params.path !== "." ? params.path : undefined;
+      const pathPart = path ? ` (campo '${path}')` : "";
+      return `${prefix}Los datos enviados no tienen un formato JSON válido${pathPart}.`;
+    }
+
+    case "rate_limited":
+      return "Demasiadas solicitudes. Esperá unos segundos e intentalo de nuevo.";
+
+    case "request_timeout":
+      return `${prefix}La solicitud tardó demasiado (tiempo de espera agotado).`;
+
+    case "payload_too_large":
+      return `${prefix}El archivo o solicitud supera el tamaño máximo permitido.`;
+
+    case "service_unavailable":
+      return fallback === "ingest_dataset"
+        ? "Hay otra carga en curso. Esperá a que termine e intentalo de nuevo."
+        : `${prefix}El servicio no está disponible en este momento. Intentalo más tarde.`;
+
     case "embedding_error":
-      return "No se pudieron generar los embeddings. Revisá el proveedor en Configuración.";
+      return "No se pudieron generar los embeddings. Revisá la configuración del proveedor en Configuración.";
 
     case "auth_error":
       return "Error de autenticación.";
 
+    case "duplicate_favorite": {
+      const name = (params.raw_name ?? params.nombre) as string | undefined;
+      return name
+        ? `Ya existe un favorito llamado '${name}' en este dataset. Elegí otro nombre.`
+        : "Ya existe un favorito con ese nombre en este dataset. Elegí otro nombre.";
+    }
+
     case "invalid_input":
-      return raw ? translateRawDetail(raw) : FALLBACK_ES[fallback];
+      return (
+        (raw && tryTranslateRawDetail(raw)) ||
+        (status ? formatHttpStatusError(status, fallback) : FALLBACK_ES[fallback])
+      );
 
     case "internal_error":
-      return raw ? translateRawDetail(raw) : "Error interno del servidor. Intentalo más tarde.";
+      return `${prefix}Error interno del servidor. Intentalo más tarde.`;
 
     default:
-      return raw ? translateRawDetail(raw) : FALLBACK_ES[fallback];
+      return (
+        (raw && tryTranslateRawDetail(raw)) ||
+        (status ? formatHttpStatusError(status, fallback) : FALLBACK_ES[fallback])
+      );
   }
 }

@@ -3,13 +3,12 @@ use crate::ingest::{
     MEMORY_DB_PATH, open_connection, open_read_only_connection, setup_base_tables,
 };
 use axum::{
-    Extension, Router,
+    Extension, Json, Router,
     body::Body,
     extract::DefaultBodyLimit,
     http::{Request, Uri, header},
-    middleware,
-    response::Redirect,
-    routing::{delete, get, post},
+    middleware::{self, Next},
+    response::{IntoResponse, Redirect, Response},
 };
 use axum_server::tls_rustls::RustlsConfig;
 use color_eyre::owo_colors::OwoColorize;
@@ -38,7 +37,6 @@ use tower_http::{
 };
 
 use tokio::{net::TcpListener, signal, sync::Semaphore};
-use tower_request_id::RequestIdLayer;
 use tracing::{Instrument, Level, Span, error, info, info_span, instrument};
 
 use crate::server::configuration::{LogFormat, Settings};
@@ -58,6 +56,9 @@ use crate::server::routes::{
 };
 use crate::server::telemetry::stdout_supports_ansi;
 use crate::types::SearchStrategy;
+use axum::routing::{delete, get, post};
+use serde_json::json;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EmbeddingCacheKey {
@@ -505,6 +506,60 @@ impl Application {
 
 const MAX_INGEST_BODY_BYTES: usize = 100 * 1024 * 1024;
 
+/// Ensures every non-2xx `/api/*` response (including middleware rejections like `408 Request Timeout`
+/// from `TimeoutLayer` or `413 Payload Too Large` from `DefaultBodyLimit`) returns a structured JSON
+/// `ApiErrorResponse` payload instead of an empty or plain-text body.
+async fn normalize_api_error_responses(request: Request<Body>, next: Next) -> Response {
+    let response = next.run(request).await;
+    let status = response.status();
+    if status.is_success() || status.is_informational() || status.is_redirection() {
+        return response;
+    }
+
+    let is_json = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("application/json"));
+
+    if is_json {
+        return response;
+    }
+
+    let (code, err) = match status {
+        StatusCode::REQUEST_TIMEOUT => (
+            "request_timeout",
+            "The request timed out before the server could finish processing it.",
+        ),
+        StatusCode::PAYLOAD_TOO_LARGE => {
+            ("payload_too_large", "The uploaded payload exceeds the maximum allowed size.")
+        }
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => {
+            ("invalid_json", "Unsupported media type. Expected application/json.")
+        }
+        StatusCode::UNPROCESSABLE_ENTITY => ("invalid_input", "The request payload is invalid."),
+        StatusCode::TOO_MANY_REQUESTS => {
+            ("rate_limited", "Too many requests. Please try again later.")
+        }
+        StatusCode::SERVICE_UNAVAILABLE => {
+            ("service_unavailable", "The service is temporarily unavailable.")
+        }
+        StatusCode::UNAUTHORIZED => ("auth_error", "Authentication required."),
+        StatusCode::BAD_REQUEST => ("invalid_input", "Invalid request."),
+        _ if status.is_server_error() => ("internal_error", "Internal server error"),
+        _ => ("invalid_input", status.canonical_reason().unwrap_or("Request failed")),
+    };
+
+    let date = OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default();
+    let retry_after = response.headers().get(header::RETRY_AFTER).cloned();
+    let mut normalized =
+        (status, Json(json!({ "code": code, "err": err, "date": date }))).into_response();
+    if let Some(val) = retry_after {
+        normalized.headers_mut().insert(header::RETRY_AFTER, val);
+    }
+    normalized
+}
+
 pub fn build_router(state: ServerState) -> Result<Router> {
     let tls_enabled = state.tls_enabled;
     let ansi_logs = state
@@ -566,8 +621,11 @@ pub fn build_router(state: ServerState) -> Result<Router> {
 
     let public_api_routes = health_route.merge(login_route).merge(auth_session_routes);
 
-    let mut server =
-        protected_api_routes.merge(public_api_routes).merge(frontend_routes).with_state(state);
+    let api_routes = protected_api_routes
+        .merge(public_api_routes)
+        .layer(middleware::from_fn(normalize_api_error_responses));
+
+    let mut server = api_routes.merge(frontend_routes).with_state(state);
 
     if cfg!(debug_assertions) {
         let cors = CorsLayer::new()
@@ -577,6 +635,9 @@ pub fn build_router(state: ServerState) -> Result<Router> {
 
         server = server.layer(cors);
     }
+
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
 
     let server = server
         .layer(Extension(reqwest::ClientBuilder::new().timeout(Duration::from_secs(5)).build()?))
@@ -604,8 +665,7 @@ pub fn build_router(state: ServerState) -> Result<Router> {
                                 .with_ansi(ansi_logs)
                                 .level(Level::INFO),
                         ),
-                )
-                .layer(RequestIdLayer),
+                ),
         )
         .layer(CompressionLayer::new());
 

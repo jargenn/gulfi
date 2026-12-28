@@ -1,4 +1,3 @@
-use eyre::eyre;
 use rusqlite::{Row, params};
 use std::collections::HashMap;
 
@@ -30,7 +29,6 @@ use crate::types::SearchStrategy;
         (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse)
     )
 )]
-#[axum::debug_handler]
 #[tracing::instrument(name = "history.fetch_summary", skip(app))]
 pub async fn historial_summary(
     Path(doc): Path<String>,
@@ -79,7 +77,6 @@ pub async fn historial_summary(
         (status = 401, description = "Authentication required", body = crate::server::into_http::ApiErrorResponse)
     )
 )]
-#[axum::debug_handler]
 #[tracing::instrument(name = "history.fetch_detailed", skip(app))]
 pub async fn historial_detailed(
     Path(doc): Path<String>,
@@ -177,13 +174,13 @@ pub async fn delete_historial(
         .get("id")
         .map(|raw| {
             raw.parse::<i64>()
-                .map_err(|_| HttpError::from_report(&eyre!("El parametro 'id' no es valido.")))
+                .map_err(|_| HttpError::invalid_input("Invalid query parameter 'id'."))
         })
         .transpose()?;
     let query = params.get("query").cloned();
 
     if id.is_none() && query.is_none() {
-        return Err(HttpError::from_report(&eyre!("No se encuentra el parametro 'id' o 'query'.")));
+        return Err(HttpError::invalid_input("Missing required query parameter 'id' or 'query'."));
     }
     debug!(?id, ?query);
 

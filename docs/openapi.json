@@ -796,9 +796,9 @@
           "200": {
             "description": "Favorite saved",
             "content": {
-              "text/plain": {
+              "application/json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/FavoriteSavedResponse"
                 }
               }
             }
@@ -815,6 +815,16 @@
           },
           "401": {
             "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Favorite name already exists in dataset",
             "content": {
               "application/json": {
                 "schema": {
@@ -1430,6 +1440,21 @@
           }
         }
       },
+      "FavoriteSavedResponse": {
+        "type": "object",
+        "required": [
+          "message",
+          "nombre"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        }
+      },
       "FavoriteSearchDetail": {
         "type": "object",
         "required": [
@@ -1997,6 +2022,7 @@
               "err": {
                 "type": "string"
               },
+              "params": {},
               "type": {
                 "type": "string",
                 "enum": [

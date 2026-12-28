@@ -1,6 +1,11 @@
 import { api, formatFetchError } from "../api/client";
 import { refreshCatalog, selectDocument } from "../catalog/effects";
-import { formatApiError, formatThrownError } from "../errors/format";
+import {
+  type ApiErrorPayload,
+  formatApiError,
+  formatThrownError,
+  logClientError,
+} from "../errors/format";
 import { type Cleanup, createRuntime, type Dispatch } from "../tea/runtime";
 import {
   buildIngestFormData,
@@ -76,6 +81,7 @@ function executeIngestCmd(cmd: IngestCmd, dispatch: Dispatch<IngestMsg>): Cleanu
           const decoder = new TextDecoder();
           let buffer = "";
           let finished = false;
+          let malformedChunks = 0;
 
           const handleLine = (rawLine: string) => {
             const trimmed = rawLine.trim();
@@ -83,7 +89,16 @@ function executeIngestCmd(cmd: IngestCmd, dispatch: Dispatch<IngestMsg>): Cleanu
             let event: IngestStreamEvent;
             try {
               event = JSON.parse(trimmed) as IngestStreamEvent;
-            } catch {
+            } catch (parseErr) {
+              malformedChunks += 1;
+              logClientError({
+                operation: "ingest_dataset",
+                url: response.url,
+                status: response.status,
+                serverError: trimmed,
+                userMessage: "No se pudo leer un evento del flujo de carga.",
+                rawError: parseErr,
+              });
               return;
             }
             if (event.type === "done") {
@@ -91,9 +106,21 @@ function executeIngestCmd(cmd: IngestCmd, dispatch: Dispatch<IngestMsg>): Cleanu
               dispatch({ type: "SUBMIT_SUCCEEDED", report: event.report });
             } else if (event.type === "error") {
               finished = true;
+              const payload = event as unknown as ApiErrorPayload;
+              const userMessage = formatApiError(payload, "ingest_dataset");
+              logClientError({
+                operation: "ingest_dataset",
+                url: response.url,
+                status: response.status,
+                code: payload.code,
+                params: payload.params,
+                serverError: payload.err,
+                userMessage,
+                payload,
+              });
               dispatch({
                 type: "SUBMIT_FAILED",
-                error: formatApiError(event, "ingest_dataset"),
+                error: userMessage,
               });
             } else {
               dispatch({ type: "INGEST_EVENT", event });
@@ -117,9 +144,19 @@ function executeIngestCmd(cmd: IngestCmd, dispatch: Dispatch<IngestMsg>): Cleanu
           }
 
           if (!finished) {
+            const userMessage =
+              malformedChunks > 0
+                ? "No se pudo cargar el dataset. El servidor devolvió una respuesta inválida durante la carga."
+                : "No se pudo cargar el dataset. La conexión se interrumpió antes de completar el proceso.";
+            logClientError({
+              operation: "ingest_dataset",
+              url: response.url,
+              status: response.status,
+              userMessage,
+            });
             dispatch({
               type: "SUBMIT_FAILED",
-              error: formatApiError(null, "ingest_dataset"),
+              error: userMessage,
             });
           }
         } catch (err) {

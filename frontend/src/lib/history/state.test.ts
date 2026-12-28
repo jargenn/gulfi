@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { History } from "../api/types";
 import {
   buildHistorySearchUrl,
+  filterHistoryItems,
   initFloatingHistory,
   initHistory,
   updateFloatingHistory,
@@ -74,5 +75,45 @@ describe("history TEA update", () => {
     expect(url).toContain("query=rust%2C+city%3ACordoba");
     expect(url).toContain("strategy=Fts");
     expect(url).toContain("doc=candidates");
+  });
+
+  it("filters history items by query/filters, strategy, and date with AND semantics", () => {
+    const items: History[] = [
+      sampleHistory,
+      {
+        ...sampleHistory,
+        id: 8,
+        query: "python ml",
+        filters: null,
+        strategy: "ReciprocalRankFusion",
+        fecha: "2026-12-25",
+      },
+      {
+        ...sampleHistory,
+        id: 9,
+        query: "rust async",
+        filters: "seniority:sr",
+        strategy: "ReciprocalRankFusion",
+        fecha: "2026-12-25",
+      },
+    ];
+
+    expect(filterHistoryItems(items, { query: "", strategy: "", date: "" })).toHaveLength(3);
+
+    expect(
+      filterHistoryItems(items, { query: "cordoba", strategy: "", date: "" }).map((i) => i.id),
+    ).toEqual([7]);
+
+    expect(
+      filterHistoryItems(items, { query: "", strategy: "ReciprocalRankFusion", date: "" }).map(
+        (i) => i.id,
+      ),
+    ).toEqual([8, 9]);
+
+    expect(
+      filterHistoryItems(items, { query: "rust", strategy: "", date: "12-25" }).map((i) => i.id),
+    ).toEqual([9]);
+
+    expect(filterHistoryItems(items, { query: "python", strategy: "Fts", date: "" })).toEqual([]);
   });
 });

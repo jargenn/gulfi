@@ -76,3 +76,9 @@ export const options: RouterOptions<RouteNames> = { routes } as const;
         </Layout>
     </RouterContext>
 {/if}
+
+{#if import.meta.env.DEV}
+    {#await import("sv-agentation") then { Agentation }}
+        <Agentation workspaceRoot={__SV_AGENTATION_WORKSPACE_ROOT__} />
+    {/await}
+{/if}

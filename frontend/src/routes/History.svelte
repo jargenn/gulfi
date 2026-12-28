@@ -8,6 +8,9 @@ onDestroy(destroy);
 </script>
 
 <main class="history-route">
+	{#if $model.error}
+		<div class="route-error-banner" role="alert">{$model.error}</div>
+	{/if}
 	<HistoryList
 		items={$model.items}
 		isLoading={$model.isLoading}
@@ -23,5 +26,16 @@ onDestroy(destroy);
 	flex-direction: column;
 	overflow: hidden;
 	background: var(--surface-canvas);
+}
+
+.route-error-banner {
+	margin: 0.75rem 1rem 0;
+	padding: 0.65rem 0.9rem;
+	border-radius: 8px;
+	background: #fef2f2;
+	border: 1px solid #fecaca;
+	color: #991b1b;
+	font-size: 0.9rem;
+	flex-shrink: 0;
 }
 </style>

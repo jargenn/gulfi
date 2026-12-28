@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { type FavoriteItem, formatFavoriteCsv, init, update } from "./state";
+import { type FavoriteItem, filterFavoriteItems, formatFavoriteCsv, init, update } from "./state";
 
 const sampleFav: FavoriteItem = {
   id: 1,
@@ -54,5 +54,56 @@ describe("favorites TEA update", () => {
   // ui[verify favorites.crud.load-delete-export]
   it("formats bracketed favorite payloads into newline CSV", () => {
     expect(formatFavoriteCsv(" [a, b, c] ")).toBe("a\nb\nc");
+  });
+
+  it("filters favorite items by name, searches, and date with AND semantics", () => {
+    const items: FavoriteItem[] = [
+      sampleFav,
+      {
+        id: 2,
+        nombre: "python_team",
+        data: "[carol@example.com]",
+        fecha: "2026-12-24",
+        busquedas: [["python", "Semantic"]],
+        detalles: [
+          {
+            query: "python",
+            filters: "city:Mendoza",
+            strategy: "Semantic",
+            peso_fts: 0,
+            peso_semantic: 100,
+            neighbors: 50,
+          },
+        ],
+      },
+    ];
+    const labels = {
+      Fts: "Full Text Search",
+      Semantic: "Búsqueda semántica",
+    };
+
+    expect(filterFavoriteItems(items, { name: "", searches: "", date: "" }, labels)).toHaveLength(
+      2,
+    );
+
+    expect(
+      filterFavoriteItems(items, { name: "rust", searches: "", date: "" }, labels).map((i) => i.id),
+    ).toEqual([1]);
+
+    expect(
+      filterFavoriteItems(items, { name: "", searches: "mendoza", date: "" }, labels).map(
+        (i) => i.id,
+      ),
+    ).toEqual([2]);
+
+    expect(
+      filterFavoriteItems(items, { name: "", searches: "semántica", date: "12-24" }, labels).map(
+        (i) => i.id,
+      ),
+    ).toEqual([2]);
+
+    expect(
+      filterFavoriteItems(items, { name: "rust", searches: "", date: "12-24" }, labels),
+    ).toEqual([]);
   });
 });

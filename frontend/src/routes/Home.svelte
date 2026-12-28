@@ -24,6 +24,14 @@ onDestroy(destroy);
 const showHybridControls = $derived(
 	$model.strategy === "ReciprocalRankFusion",
 );
+const balanceSummary = $derived.by(() => {
+	const fts = $model.pesoFts;
+	if (fts === 100) return "Solo texto exacto";
+	if (fts === 0) return "Solo semántica";
+	if (fts > 60) return "Prioriza texto exacto";
+	if (fts < 40) return "Prioriza semántica";
+	return "Equilibrada";
+});
 const visibleRows = $derived(pageRows($model));
 const pageCount = $derived(totalPages($model));
 const exportSelection = $derived(buildExportSelection($model));
@@ -155,9 +163,10 @@ function handleSubmit(event: SubmitEvent) {
 
 				<button
 					type="button"
-					class="btn btn-icon"
-					aria-label="Guardar como favorito"
-					title="Guardar como favorito"
+					class="btn btn-favorite btn-sm"
+					title={downloadDisabled
+						? "Seleccioná filas o columnas para guardar en favoritos"
+						: "Guardar selección actual como favorito"}
 					disabled={downloadDisabled}
 					onclick={() => dispatch({ type: "SAVE_FAVORITE_REQUESTED" })}
 				>
@@ -176,13 +185,15 @@ function handleSubmit(event: SubmitEvent) {
 							d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"
 						/>
 					</svg>
+					<span>Guardar favorito</span>
 				</button>
 
 				<button
 					type="button"
-					class="btn btn-icon"
-					aria-label="Limpiar selección"
-					title="Limpiar selección"
+					class="btn btn-reset btn-sm"
+					title={downloadDisabled
+						? "No hay selección activa para reiniciar"
+						: "Limpiar filas y columnas seleccionadas"}
 					disabled={downloadDisabled}
 					onclick={() => dispatch({ type: "RESET_DOWNLOAD" })}
 				>
@@ -200,6 +211,7 @@ function handleSubmit(event: SubmitEvent) {
 						<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
 						<path d="M3 3v5h5" />
 					</svg>
+					<span>Limpiar selección</span>
 				</button>
 			</div>
 		</header>
@@ -294,30 +306,6 @@ function handleSubmit(event: SubmitEvent) {
 										})}
 								/>
 							</label>
-
-							<label
-								class="pill-control pill-slider"
-								for="balance"
-								title={`FTS: ${$model.pesoFts}% | Semántica: ${$model.pesoSemantic}%`}
-							>
-								<span class="pill-label">
-									FTS {$model.pesoFts} / Sem {$model.pesoSemantic}
-								</span>
-								<input
-									type="range"
-									id="balance"
-									min="0"
-									max="100"
-									value={$model.pesoFts}
-									oninput={(e) =>
-										dispatch({
-											type: "SET_BALANCE",
-											pesoFts: Number(
-												(e.currentTarget as HTMLInputElement).value,
-											),
-										})}
-								/>
-							</label>
 						{/if}
 					{/if}
 
@@ -342,6 +330,64 @@ function handleSubmit(event: SubmitEvent) {
 					</label>
 				</div>
 			</div>
+
+			{#if $model.hasVectors && showHybridControls}
+				<div class="hybrid-balance-bar">
+					<div class="balance-title-group">
+						<label class="balance-heading" for="balance">
+							Balance de búsqueda
+						</label>
+						<span class="balance-help-wrap">
+							<button
+								type="button"
+								class="balance-help-btn"
+								aria-label="Qué hace el balance de búsqueda"
+								aria-describedby="balance-tooltip"
+							>
+								?
+							</button>
+							<span id="balance-tooltip" class="balance-tooltip" role="tooltip">
+								Ajustá cuánto pesa la coincidencia exacta de palabras (izquierda)
+								frente a la similitud por significado (derecha) al ordenar los
+								resultados.
+							</span>
+						</span>
+					</div>
+
+					<div class="balance-slider-group">
+						<span
+							class="balance-endpoint"
+							class:dominant={$model.pesoFts > $model.pesoSemantic}
+						>
+							Texto exacto (FTS)
+							<strong>{$model.pesoFts}%</strong>
+						</span>
+						<input
+							type="range"
+							id="balance"
+							class="balance-range"
+							min="0"
+							max="100"
+							aria-label="Balance entre texto exacto y búsqueda semántica"
+							value={$model.pesoSemantic}
+							oninput={(e) =>
+								dispatch({
+									type: "SET_BALANCE",
+									pesoFts: 100 - Number((e.currentTarget as HTMLInputElement).value),
+								})}
+						/>
+						<span
+							class="balance-endpoint"
+							class:dominant={$model.pesoSemantic > $model.pesoFts}
+						>
+							Semántica
+							<strong>{$model.pesoSemantic}%</strong>
+						</span>
+					</div>
+
+					<span class="balance-summary-pill">{balanceSummary}</span>
+				</div>
+			{/if}
 
 			{#if $activeDocumentStore && $activeDocumentStore.fields.length > 0}
 				<div class="field-chips-bar" aria-label="Columnas disponibles para filtrar">
@@ -377,6 +423,7 @@ function handleSubmit(event: SubmitEvent) {
 					<input
 						type="text"
 						placeholder="Nombre para guardar en favoritos..."
+						disabled={$model.isSavingFavorite}
 						value={$model.favoriteNameDraft}
 						oninput={(e) =>
 							dispatch({
@@ -395,14 +442,15 @@ function handleSubmit(event: SubmitEvent) {
 					<button
 						type="button"
 						class="btn search-button btn-xs"
-						disabled={!$model.favoriteNameDraft.trim()}
+						disabled={$model.isSavingFavorite || !$model.favoriteNameDraft.trim()}
 						onclick={() => dispatch({ type: "SAVE_FAVORITE_CONFIRMED" })}
 					>
-						Guardar
+						{$model.isSavingFavorite ? "Guardando..." : "Guardar"}
 					</button>
 					<button
 						type="button"
 						class="btn btn-outline btn-xs"
+						disabled={$model.isSavingFavorite}
 						onclick={() => dispatch({ type: "CANCEL_FAVORITE_PROMPT" })}
 					>
 						Cancelar
@@ -624,6 +672,32 @@ function handleSubmit(event: SubmitEvent) {
 	border-color: var(--border-strong);
 }
 
+.btn-favorite {
+	background: #fffbeb;
+	color: #92400e;
+	border: 1px solid #f59e0b;
+	font-weight: 600;
+}
+
+.btn-favorite:hover:not(:disabled) {
+	background: #fef3c7;
+	border-color: #d97706;
+	color: #78350f;
+}
+
+.btn-reset {
+	background: var(--surface-canvas);
+	color: var(--text-secondary);
+	border: 1px solid var(--border-strong);
+	font-weight: 600;
+}
+
+.btn-reset:hover:not(:disabled) {
+	background: #fef2f2;
+	border-color: var(--my-red);
+	color: var(--my-red);
+}
+
 .btn-sm {
 	height: 38px;
 	padding: 0 0.85rem;
@@ -776,10 +850,138 @@ function handleSubmit(event: SubmitEvent) {
 	font-variant-numeric: tabular-nums;
 }
 
-.pill-slider input[type="range"] {
-	width: 5.5rem;
+.hybrid-balance-bar {
+	display: flex;
+	align-items: center;
+	gap: 0.9rem;
+	flex-wrap: wrap;
+	padding: 0.48rem 0.75rem;
+	background: var(--surface-subtle);
+	border: 1px solid var(--border-subtle);
+	border-radius: 8px;
+}
+
+.balance-title-group {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	flex-shrink: 0;
+}
+
+.balance-heading {
+	margin: 0;
+	font-size: 0.84rem;
+	font-weight: 600;
+	color: var(--text-secondary);
+	white-space: nowrap;
+}
+
+.balance-help-wrap {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+}
+
+.balance-help-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 19px;
+	height: 19px;
+	padding: 0;
+	border-radius: 999px;
+	border: 1px solid var(--border-strong);
+	background: var(--surface-canvas);
+	color: var(--text-muted);
+	font-size: 0.76rem;
+	font-weight: 700;
+	cursor: help;
+	transition: border-color 120ms ease, color 120ms ease;
+}
+
+.balance-help-btn:hover,
+.balance-help-btn:focus-visible {
+	border-color: var(--my-green);
+	color: var(--my-dark-green);
+	outline: none;
+}
+
+.balance-tooltip {
+	position: absolute;
+	left: 0;
+	top: calc(100% + 8px);
+	width: 20rem;
+	max-width: 80vw;
+	padding: 0.55rem 0.75rem;
+	border-radius: 8px;
+	background: #111827;
+	color: #f9fafb;
+	font-size: 0.8rem;
+	font-weight: 400;
+	line-height: 1.4;
+	box-shadow: 0 8px 20px rgba(17, 24, 39, 0.22);
+	z-index: 30;
+	opacity: 0;
+	pointer-events: none;
+	transform: translateY(-2px);
+	transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.balance-help-wrap:hover .balance-tooltip,
+.balance-help-wrap:focus-within .balance-tooltip {
+	opacity: 1;
+	transform: translateY(0);
+}
+
+.balance-slider-group {
+	display: flex;
+	align-items: center;
+	gap: 0.65rem;
+	flex: 1 1 20rem;
+	max-width: 34rem;
+	min-width: 16rem;
+}
+
+.balance-endpoint {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3rem;
+	font-size: 0.82rem;
+	color: var(--text-muted);
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+	transition: color 120ms ease;
+}
+
+.balance-endpoint strong {
+	font-weight: 700;
+	color: var(--text-secondary);
+}
+
+.balance-endpoint.dominant {
+	color: var(--text-primary);
+}
+
+.balance-endpoint.dominant strong {
+	color: var(--my-dark-green);
+}
+
+.balance-range {
+	flex: 1;
+	min-width: 7rem;
 	accent-color: var(--my-green);
 	cursor: pointer;
+}
+
+.balance-summary-pill {
+	font-size: 0.78rem;
+	font-weight: 600;
+	color: var(--my-dark-green);
+	background: var(--accent-tint);
+	border: 1px solid var(--accent-border);
+	padding: 0.14rem 0.55rem;
+	border-radius: 999px;
+	white-space: nowrap;
 }
 
 /* Column filter chips strip */

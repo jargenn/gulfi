@@ -188,7 +188,8 @@ describe("search TEA update", () => {
       name: "rust_devs!",
     });
     [model, cmds] = updateSearch(model, { type: "SAVE_FAVORITE_CONFIRMED" });
-    expect(model.favoritePromptOpen).toBe(false);
+    expect(model.isSavingFavorite).toBe(true);
+    expect(model.favoritePromptOpen).toBe(true);
     expect(cmds).toEqual([
       {
         type: "SAVE_FAVORITE",
@@ -207,7 +208,25 @@ describe("search TEA update", () => {
       },
     ]);
 
+    // Ignores duplicate confirm while in flight
+    const [dupModel, dupCmds] = updateSearch(model, { type: "SAVE_FAVORITE_CONFIRMED" });
+    expect(dupModel.isSavingFavorite).toBe(true);
+    expect(dupCmds).toEqual([]);
+
+    // Keeps prompt and draft open on failure so the user can pick another name
+    [model] = updateSearch(model, {
+      type: "SAVE_FAVORITE_FAILED",
+      error: "Ya existe un favorito con ese nombre.",
+    });
+    expect(model.isSavingFavorite).toBe(false);
+    expect(model.favoritePromptOpen).toBe(true);
+    expect(model.favoriteNameDraft).toBe("rust_devs!");
+    expect(model.error).toBe("Ya existe un favorito con ese nombre.");
+
     [model] = updateSearch(model, { type: "SAVE_FAVORITE_SUCCEEDED" });
+    expect(model.isSavingFavorite).toBe(false);
+    expect(model.favoritePromptOpen).toBe(false);
+    expect(model.favoriteNameDraft).toBe("");
     expect(model.favoriteSaved).toBe(true);
   });
 

@@ -21,7 +21,6 @@ use crate::server::{
         (status = 429, description = "Rate limit exceeded", body = crate::server::into_http::ApiErrorResponse)
     )
 )]
-#[axum::debug_handler]
 // gulfi[impl api.search.sse-stream]
 pub async fn search(
     SearchExtractor(params): SearchExtractor<SearchParams>,

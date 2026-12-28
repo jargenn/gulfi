@@ -5,6 +5,7 @@ import { createFavoritesRuntime } from "../lib/favorites/effects";
 import {
 	type FavoriteItem,
 	type FavoriteSearchDetail,
+	filterFavoriteItems,
 	formatFavoriteCsv,
 } from "../lib/favorites/state";
 import { getBgColor } from "../lib/utils";
@@ -65,23 +66,31 @@ function buildFavoriteSearchUrl(detail: FavoriteSearchDetail): string {
 }
 
 let expandedIds = $state<number[]>([]);
-let filterText = $state("");
+let nameFilter = $state("");
+let searchesFilter = $state("");
+let dateFilter = $state("");
 
-const filteredItems = $derived.by(() => {
-	const needle = filterText.trim().toLowerCase();
-	if (!needle) return $model.items;
-	return $model.items.filter(
-		(fav) =>
-			fav.nombre.toLowerCase().includes(needle) ||
-			fav.fecha.toLowerCase().includes(needle) ||
-			fav.data.toLowerCase().includes(needle) ||
-			fav.busquedas.some(
-				([query, strategy]) =>
-					query.toLowerCase().includes(needle) ||
-					strategy.toLowerCase().includes(needle),
-			),
-	);
-});
+const hasActiveFilters = $derived(
+	Boolean(nameFilter.trim() || searchesFilter.trim() || dateFilter.trim()),
+);
+
+const filteredItems = $derived(
+	filterFavoriteItems(
+		$model.items,
+		{
+			name: nameFilter,
+			searches: searchesFilter,
+			date: dateFilter,
+		},
+		strategyLabels,
+	),
+);
+
+function clearFilters() {
+	nameFilter = "";
+	searchesFilter = "";
+	dateFilter = "";
+}
 
 function isExpanded(id: number): boolean {
 	return expandedIds.includes(id);
@@ -104,6 +113,9 @@ function handleRowClick(event: MouseEvent, id: number) {
 </script>
 
 <main class="favorites-route">
+	{#if $model.error}
+		<div class="route-error-banner" role="alert">{$model.error}</div>
+	{/if}
 	{#if $model.isLoading && $model.items.length === 0}
 		<div class="favorites-workspace" aria-busy="true"></div>
 	{:else if $model.items.length > 0}
@@ -126,48 +138,93 @@ function handleRowClick(event: MouseEvent, id: number) {
 						</span>
 					</div>
 				</div>
-
-				<div class="header-right">
-					<div class="filter-box">
-						<svg
-							class="filter-icon"
-							xmlns="http://www.w3.org/2000/svg"
-							width="14"
-							height="14"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="2"
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							aria-hidden="true"
-						>
-							<circle cx="11" cy="11" r="8" />
-							<path d="m21 21-4.3-4.3" />
-						</svg>
-						<input
-							type="text"
-							class="filter-input"
-							placeholder="Filtrar favoritos..."
-							aria-label="Filtrar favoritos"
-							bind:value={filterText}
-						/>
-					</div>
-				</div>
 			</header>
 
 			<div class="favorites-table-viewport">
 				<table class="favorites-table">
 					<thead>
-						<tr>
+						<tr class="header-row">
 							<th scope="col" class="expand-col" aria-label="Expandir"></th>
 							<th scope="col">Nombre</th>
 							<th scope="col">Búsquedas</th>
 							<th scope="col" class="date-col">Fecha</th>
 							<th scope="col" class="actions-col">Acciones</th>
 						</tr>
+						<tr class="filter-row">
+							<th class="expand-col" aria-hidden="true"></th>
+							<th>
+								<div class="col-filter-wrap">
+									<svg
+										class="col-filter-icon"
+										xmlns="http://www.w3.org/2000/svg"
+										width="13"
+										height="13"
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="2"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<circle cx="11" cy="11" r="8" />
+										<path d="m21 21-4.3-4.3" />
+									</svg>
+									<input
+										type="text"
+										class="col-filter-input with-icon"
+										placeholder="Filtrar nombre..."
+										aria-label="Filtrar por nombre"
+										bind:value={nameFilter}
+									/>
+								</div>
+							</th>
+							<th>
+								<input
+									type="text"
+									class="col-filter-input"
+									placeholder="Filtrar búsquedas..."
+									aria-label="Filtrar por búsquedas"
+									bind:value={searchesFilter}
+								/>
+							</th>
+							<th class="date-col">
+								<input
+									type="text"
+									class="col-filter-input"
+									placeholder="Filtrar fecha..."
+									aria-label="Filtrar por fecha"
+									bind:value={dateFilter}
+								/>
+							</th>
+							<th class="actions-col">
+								{#if hasActiveFilters}
+									<button
+										type="button"
+										class="clear-filters-btn"
+										onclick={clearFilters}
+									>
+										Limpiar
+									</button>
+								{/if}
+							</th>
+						</tr>
 					</thead>
 					<tbody>
+						{#if filteredItems.length === 0}
+							<tr class="empty-filter-row">
+								<td colspan="5" class="empty-filter-cell">
+									<span>No hay favoritos que coincidan con los filtros.</span>
+									<button
+										type="button"
+										class="clear-filters-btn"
+										onclick={clearFilters}
+									>
+										Limpiar filtros
+									</button>
+								</td>
+							</tr>
+						{/if}
 						{#each filteredItems as fav (fav.id)}
 							{@const expanded = isExpanded(fav.id)}
 							<tr
@@ -331,7 +388,7 @@ function handleRowClick(event: MouseEvent, id: number) {
 
 			<footer class="favorites-footer">
 				<span>
-					{#if filterText.trim()}
+					{#if hasActiveFilters}
 						Mostrando {filteredItems.length} de {$model.items.length}
 						{$model.items.length === 1 ? "favorito" : "favoritos"}
 					{:else}
@@ -359,6 +416,17 @@ function handleRowClick(event: MouseEvent, id: number) {
 	flex-direction: column;
 	overflow: hidden;
 	background: var(--surface-canvas);
+}
+
+.route-error-banner {
+	margin: 0.75rem 1rem 0;
+	padding: 0.65rem 0.9rem;
+	border-radius: 8px;
+	background: #fef2f2;
+	border: 1px solid #fecaca;
+	color: #991b1b;
+	font-size: 0.9rem;
+	flex-shrink: 0;
 }
 
 .favorites-workspace {
@@ -429,41 +497,6 @@ function handleRowClick(event: MouseEvent, id: number) {
 	display: inline-block;
 }
 
-.filter-box {
-	display: flex;
-	align-items: center;
-	gap: 0.45rem;
-	height: 38px;
-	width: 18rem;
-	max-width: 100%;
-	padding: 0 0.7rem;
-	background: var(--surface-subtle);
-	border: 1px solid var(--border-subtle);
-	border-radius: 8px;
-}
-
-.filter-box:focus-within {
-	background: var(--surface-canvas);
-	border-color: var(--my-green);
-	box-shadow: 0 0 0 2px rgba(46, 125, 82, 0.12);
-}
-
-.filter-icon {
-	color: var(--text-muted);
-	flex-shrink: 0;
-}
-
-.filter-input {
-	flex: 1;
-	min-width: 0;
-	border: none !important;
-	background: transparent !important;
-	box-shadow: none !important;
-	padding: 0 !important;
-	font-size: 0.94rem;
-	color: var(--text-primary);
-}
-
 .favorites-table-viewport {
 	flex: 1;
 	min-height: 0;
@@ -479,18 +512,86 @@ function handleRowClick(event: MouseEvent, id: number) {
 	font-variant-numeric: tabular-nums;
 }
 
-.favorites-table thead th {
+.favorites-table thead {
 	position: sticky;
 	top: 0;
 	z-index: 4;
+}
+
+.favorites-table thead .header-row th {
 	text-align: left;
-	padding: 0.65rem 0.9rem;
+	padding: 0.65rem 0.9rem 0.45rem;
 	font-size: 0.86rem;
 	font-weight: 600;
 	color: var(--text-secondary);
 	background: var(--surface-subtle);
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--border-hairline);
 	white-space: nowrap;
+}
+
+.favorites-table thead .filter-row th {
+	text-align: left;
+	padding: 0.4rem 0.9rem 0.55rem;
+	background: var(--surface-subtle);
+	border-bottom: 1px solid var(--border-subtle);
+	vertical-align: middle;
+}
+
+.col-filter-wrap {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+
+.col-filter-icon {
+	position: absolute;
+	left: 0.55rem;
+	color: var(--text-muted);
+	pointer-events: none;
+}
+
+.col-filter-input {
+	height: 30px;
+	padding: 0 0.55rem;
+	font-size: 0.84rem;
+	font-weight: 400;
+	border-radius: 6px;
+	background: var(--surface-canvas);
+}
+
+.col-filter-input.with-icon {
+	padding-left: 1.8rem;
+}
+
+.clear-filters-btn {
+	height: 28px;
+	padding: 0 0.6rem;
+	border: 1px solid var(--border-subtle);
+	border-radius: 6px;
+	background: var(--surface-canvas);
+	color: var(--text-secondary);
+	font-size: 0.8rem;
+	font-weight: 500;
+	cursor: pointer;
+	transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.clear-filters-btn:hover {
+	background: var(--surface-hover);
+	border-color: var(--border-strong);
+	color: var(--text-primary);
+}
+
+.empty-filter-cell {
+	padding: 2rem 1rem;
+	text-align: center;
+	color: var(--text-muted);
+	font-size: 0.92rem;
+	border-bottom: 1px solid var(--border-hairline);
+}
+
+.empty-filter-cell .clear-filters-btn {
+	margin-left: 0.6rem;
 }
 
 .expand-col,

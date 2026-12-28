@@ -5,7 +5,7 @@ use std::{
 };
 
 use eyre::{Result, WrapErr, bail};
-use rand::Rng;
+use rand::RngExt;
 use reqwest::blocking::{Client, Response};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};

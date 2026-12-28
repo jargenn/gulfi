@@ -95,6 +95,36 @@ export function buildHistorySearchUrl(item: History): string {
   return `/?${params.toString()}`;
 }
 
+export interface HistoryColumnFilters {
+  query: string;
+  strategy: "" | History["strategy"];
+  date: string;
+}
+
+export function filterHistoryItems(items: History[], filters: HistoryColumnFilters): History[] {
+  const queryNeedle = filters.query.trim().toLowerCase();
+  const strategyNeedle = filters.strategy;
+  const dateNeedle = filters.date.trim().toLowerCase();
+
+  if (!queryNeedle && !strategyNeedle && !dateNeedle) return items;
+
+  return items.filter((item) => {
+    if (queryNeedle) {
+      const matchesQuery =
+        item.query.toLowerCase().includes(queryNeedle) ||
+        (item.filters ?? "").toLowerCase().includes(queryNeedle);
+      if (!matchesQuery) return false;
+    }
+    if (strategyNeedle && item.strategy !== strategyNeedle) {
+      return false;
+    }
+    if (dateNeedle && !item.fecha.toLowerCase().includes(dateNeedle)) {
+      return false;
+    }
+    return true;
+  });
+}
+
 export interface FloatingHistoryModel {
   doc: string | null;
   visible: boolean;

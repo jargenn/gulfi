@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::ingest::pipeline::IngestEvent;
 use crate::ingest::reader::{
-    Document, Field, Filetype, ResolvedInput, content_hash, flatten_json_object, format_csv_error,
-    sniff_csv_delimiter,
+    Document, Field, Filetype, JsonIngestError, ResolvedInput, content_hash, flatten_json_object,
+    format_csv_error, sniff_csv_delimiter,
 };
 use crate::ingest::sqlite::catalog::ensure_catalog_table;
 
@@ -127,13 +127,14 @@ pub fn setup_base_tables(conn: &Connection) -> Result<()> {
 
         create table if not exists favoritos (
             id integer primary key,
-            nombre text not null unique,
+            nombre text not null,
             data text,
             doc text,
             busquedas text,
             tipos text,
             detalles text,
-            timestamp datetime default current_timestamp
+            timestamp datetime default current_timestamp,
+            unique(doc, nombre)
         );
 
         create virtual table if not exists fts_historial using fts5(
@@ -167,6 +168,7 @@ pub fn setup_base_tables(conn: &Connection) -> Result<()> {
     )?;
 
     ensure_favoritos_details_column(conn)?;
+    ensure_favoritos_per_doc_unique(conn)?;
 
     Ok(())
 }
@@ -181,6 +183,55 @@ fn ensure_favoritos_details_column(conn: &Connection) -> Result<()> {
     if !has_detalles {
         conn.execute("alter table favoritos add column detalles text", [])?;
     }
+    Ok(())
+}
+
+fn ensure_favoritos_per_doc_unique(conn: &Connection) -> Result<()> {
+    let table_sql: Option<String> = conn
+        .query_row(
+            "select sql from sqlite_master where type = 'table' and name = 'favoritos'",
+            [],
+            |row| row.get(0),
+        )
+        .ok();
+
+    let Some(sql) = table_sql else {
+        return Ok(());
+    };
+
+    let normalized = sql.to_ascii_lowercase();
+    let has_per_doc_unique =
+        normalized.contains("unique(doc, nombre)") || normalized.contains("unique (doc, nombre)");
+    let has_global_name_unique = normalized.contains("nombre text not null unique");
+
+    if has_per_doc_unique || !has_global_name_unique {
+        return Ok(());
+    }
+
+    tracing::info!("Migrating favoritos table from global UNIQUE(nombre) to UNIQUE(doc, nombre)");
+    conn.execute_batch(
+        "savepoint migrate_favoritos_unique;
+        create table favoritos_new (
+            id integer primary key,
+            nombre text not null,
+            data text,
+            doc text,
+            busquedas text,
+            tipos text,
+            detalles text,
+            timestamp datetime default current_timestamp,
+            unique(doc, nombre)
+        );
+        insert into favoritos_new (id, nombre, data, doc, busquedas, tipos, detalles, timestamp)
+        select id, nombre, data, doc, busquedas, tipos, detalles, timestamp from favoritos;
+        drop table favoritos;
+        alter table favoritos_new rename to favoritos;
+        release savepoint migrate_favoritos_unique;",
+    )
+    .inspect_err(|_| {
+        let _ = conn.execute_batch("rollback to savepoint migrate_favoritos_unique; release savepoint migrate_favoritos_unique;");
+    })?;
+
     Ok(())
 }
 
@@ -390,9 +441,8 @@ fn ingest_json(
 ) -> Result<usize> {
     let reader = input.open_reader()?;
     let mut de = serde_json::Deserializer::from_reader(reader);
-    let data: Vec<serde_json::Value> = serde_path_to_error::deserialize(&mut de).map_err(|e| {
-        eyre!("Failed to parse JSON input '{}' at '{}': {}", input.label(), e.path(), e.inner())
-    })?;
+    let data: Vec<serde_json::Value> = serde_path_to_error::deserialize(&mut de)
+        .map_err(|e| JsonIngestError::from_path_error(input.label(), e))?;
 
     let embed_count = fields.iter().filter(|f| f.vec_input).count();
     let tx = conn.transaction()?;
@@ -402,9 +452,9 @@ fn ingest_json(
         let mut params = Vec::with_capacity(fields.len() + 1);
 
         for record in &data {
-            let obj = record.as_object().ok_or_else(|| {
-                eyre!("JSON input '{}' must be an array of JSON objects", input.label())
-            })?;
+            let obj = record
+                .as_object()
+                .ok_or_else(|| JsonIngestError::NonObjectElement { label: input.label() })?;
             let flat: HashMap<String, String> = flatten_json_object(obj).into_iter().collect();
             inserted += insert_mapped_row(&mut stmt, fields, &flat, embed_count, &mut params)?;
         }
@@ -438,11 +488,14 @@ fn ingest_jsonl(
             if trimmed.is_empty() {
                 continue;
             }
-            let val: serde_json::Value = serde_json::from_str(trimmed).map_err(|e| {
-                eyre!("Failed to parse JSONL '{}' line {}: {e}", input.label(), line_idx + 1)
-            })?;
-            let obj = val.as_object().ok_or_else(|| {
-                eyre!("JSONL input '{}' line {} must be a JSON object", input.label(), line_idx + 1)
+            let mut de = serde_json::Deserializer::from_str(trimmed);
+            let val: serde_json::Value =
+                serde_path_to_error::deserialize(&mut de).map_err(|e| {
+                    JsonIngestError::from_jsonl_path_error(input.label(), line_idx + 1, e)
+                })?;
+            let obj = val.as_object().ok_or_else(|| JsonIngestError::JsonlNonObject {
+                label: input.label(),
+                line: line_idx + 1,
             })?;
             let flat: HashMap<String, String> = flatten_json_object(obj).into_iter().collect();
             inserted += insert_mapped_row(&mut stmt, fields, &flat, embed_count, &mut params)?;
@@ -643,6 +696,8 @@ pub fn update_vec_data(
         handles.push(std::thread::spawn(move || {
             // Build and drop `reqwest::blocking::Client` strictly on a plain OS thread
             // outside any Tokio runtime context (e.g. when called from `spawn_blocking`).
+            #[allow(deprecated)]
+            let _ = rustls::crypto::ring::default_provider().install_default();
             let http_client =
                 match reqwest::blocking::ClientBuilder::new().deflate(true).gzip(true).build() {
                     Ok(c) => c,
@@ -785,4 +840,62 @@ pub fn validate_sql_identifier(name: &str) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_favoritos_unique_constraint_to_per_doc() {
+        let conn = Connection::open_in_memory().expect("in-memory sqlite");
+        conn.execute_batch(
+            "create table favoritos (
+                id integer primary key,
+                nombre text not null unique,
+                data text,
+                doc text,
+                busquedas text,
+                tipos text,
+                timestamp datetime default current_timestamp
+            );
+            insert into favoritos (nombre, data, doc, busquedas, tipos)
+            values ('Lautaro_FTS', 'a', 'doc_a', '[\"q\"]', '[\"Fts\"]');",
+        )
+        .expect("legacy favoritos schema");
+
+        setup_base_tables(&conn).expect("setup_base_tables migration");
+
+        // Same name in a different dataset should now succeed
+        conn.execute(
+            "insert into favoritos (nombre, data, doc, busquedas, tipos, detalles)
+             values ('Lautaro_FTS', 'b', 'doc_b', '[\"q\"]', '[\"Fts\"]', '[]')",
+            [],
+        )
+        .expect("same favorite name allowed in different dataset");
+
+        // Same name in the same dataset must still fail with SQLITE_CONSTRAINT_UNIQUE (2067)
+        let dup_err = conn
+            .execute(
+                "insert into favoritos (nombre, data, doc, busquedas, tipos, detalles)
+                 values ('Lautaro_FTS', 'c', 'doc_a', '[\"q\"]', '[\"Fts\"]', '[]')",
+                [],
+            )
+            .expect_err("duplicate (doc, nombre) must fail");
+
+        match dup_err {
+            rusqlite::Error::SqliteFailure(err, _) => {
+                assert_eq!(err.extended_code.get(), rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE);
+            }
+            other => panic!("expected SqliteFailure, got {other:?}"),
+        }
+
+        // Original row preserved
+        let count: i64 = conn
+            .query_row("select count(*) from favoritos where nombre = 'Lautaro_FTS'", [], |r| {
+                r.get(0)
+            })
+            .expect("count rows");
+        assert_eq!(count, 2);
+    }
 }

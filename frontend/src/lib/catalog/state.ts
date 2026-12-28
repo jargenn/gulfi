@@ -30,7 +30,7 @@ export function activeDocument(model: CatalogModel): DocumentSummary | null {
 
 // ui[impl catalog.format.labels-and-sizes]
 export function indexModeLabel(doc: DocumentSummary): string {
-  if (doc.fts_count > 0 && doc.vec_count > 0) return "FTS + Vectores";
+  if (doc.fts_count > 0 && doc.vec_count > 0) return "Búsqueda vectorial disponible";
   if (doc.fts_count > 0) return "Solo FTS";
   if (doc.vec_count > 0) return "Solo Vectores";
   return "Sin índice";

@@ -11,6 +11,8 @@ use tracing::info;
 
 fn main() -> eyre::Result<()> {
     color_eyre::install()?;
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
 
     if let Err(e) = run_cli(Cli::parse()) {
         e.exit_with_tips();

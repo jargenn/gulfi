@@ -6,6 +6,7 @@ import {
 	selectDocument,
 } from "../lib/catalog/effects";
 import { formatBytes, indexModeLabel } from "../lib/catalog/state";
+import { translateRawDetail } from "../lib/errors/es";
 import { createIngestRuntime } from "../lib/ingest/effects";
 import {
 	extractDroppedFiles,
@@ -494,7 +495,7 @@ function onFileInputChange(event: Event) {
 					{failedChunks === 1 ? "lote" : "lotes"} de embeddings.
 					{#if $model.report.vec_stats?.errors?.[0]}
 						<span class="warn-detail">
-							({$model.report.vec_stats.errors[0]})
+							({translateRawDetail($model.report.vec_stats.errors[0], "ingest_dataset")})
 						</span>
 					{/if}
 				</div>

@@ -12,6 +12,7 @@ use crate::server::{
         ApplicationSettings, DatabaseSettings, EmbeddingProviderSettings, Settings,
         default_config_path, write_config_file,
     },
+    extractors::AppJson,
     into_http::HttpError,
     startup::ServerState,
 };
@@ -398,7 +399,7 @@ pub async fn runtime_config(
 )]
 pub async fn update_runtime_config(
     State(app): State<ServerState>,
-    Json(payload): Json<UpdateConfigRequest>,
+    AppJson(payload): AppJson<UpdateConfigRequest>,
 ) -> Result<Json<UpdateConfigResponse>, HttpError> {
     let prev = app
         .settings

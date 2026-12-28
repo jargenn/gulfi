@@ -139,7 +139,7 @@ pub async fn preview_ingest(multipart: Multipart) -> Result<Json<IngestPreview>,
     })
     .await
     .map_err(|e| HttpError::Internal { err: format!("Preview task failed: {e}") })?
-    .map_err(|e| HttpError::invalid_input(format!("{e:#}")))?;
+    .map_err(|e| HttpError::from_ingest_report(&e))?;
 
     Ok(Json(IngestPreview {
         suggested_name,
@@ -215,7 +215,7 @@ pub async fn ingest_document(
     let report = app
         .with_db(move |conn| {
             crate::ingest::ingest(conn, source, &options, client.as_ref(), None)
-                .map_err(|e| HttpError::invalid_input(format!("{e:#}")))
+                .map_err(|e| HttpError::from_ingest_report(&e))
         })
         .await?;
 
@@ -225,15 +225,47 @@ pub async fn ingest_document(
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum IngestStreamEvent {
-    FileProcessed { name: String, rows: usize, elapsed_ms: u128 },
-    FtsStarted { doc_name: String },
-    FtsCompleted { doc_name: String, rows: usize, elapsed_ms: u128 },
-    VecStarted { doc_name: String, total_rows: usize, chunks: usize, chunk_size: usize },
-    VecChunkCompleted { chunk_id: usize, elapsed_ms: u128 },
-    VecRateLimit { chunk_id: usize, attempt: usize, max_attempts: usize },
-    VecChunkError { chunk_id: usize, message: String },
-    Done { report: IngestReport },
-    Error { code: String, err: String },
+    FileProcessed {
+        name: String,
+        rows: usize,
+        elapsed_ms: u128,
+    },
+    FtsStarted {
+        doc_name: String,
+    },
+    FtsCompleted {
+        doc_name: String,
+        rows: usize,
+        elapsed_ms: u128,
+    },
+    VecStarted {
+        doc_name: String,
+        total_rows: usize,
+        chunks: usize,
+        chunk_size: usize,
+    },
+    VecChunkCompleted {
+        chunk_id: usize,
+        elapsed_ms: u128,
+    },
+    VecRateLimit {
+        chunk_id: usize,
+        attempt: usize,
+        max_attempts: usize,
+    },
+    VecChunkError {
+        chunk_id: usize,
+        message: String,
+    },
+    Done {
+        report: IngestReport,
+    },
+    Error {
+        code: String,
+        err: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        params: Option<serde_json::Value>,
+    },
 }
 
 struct NdjsonStream(tokio::sync::mpsc::UnboundedReceiver<Result<String, Infallible>>);
@@ -377,7 +409,7 @@ pub async fn ingest_document_stream(
         let result = app
             .with_db(move |conn| {
                 crate::ingest::ingest(conn, source, &options, client.as_ref(), Some(&event_tx))
-                    .map_err(|e| HttpError::invalid_input(format!("{e:#}")))
+                    .map_err(|e| HttpError::from_ingest_report(&e))
             })
             .await;
 
@@ -401,7 +433,11 @@ pub async fn ingest_document_stream(
                 error!(code = err.code(), err = %err, "Ingest stream failed");
                 send_ndjson(
                     &ndjson_tx,
-                    &IngestStreamEvent::Error { code: err.code().to_owned(), err: err.to_string() },
+                    &IngestStreamEvent::Error {
+                        code: err.code().to_owned(),
+                        err: err.client_message(),
+                        params: err.error_params(),
+                    },
                 );
             }
         }

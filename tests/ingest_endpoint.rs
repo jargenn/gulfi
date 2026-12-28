@@ -1909,3 +1909,111 @@ fn test_env_overrides_and_journald_logging_modes() {
 
     let _ = std::fs::remove_file(&cfg_path);
 }
+
+#[tokio::test]
+async fn test_structured_json_errors_for_extractors_and_json_ingest() {
+    let (state, db_path) = test_state();
+    let cfg_path = state.config_path.clone();
+    let app = build_router(state).expect("router");
+
+    // 1. Malformed JSON body on PUT /api/config returns structured 400 invalid_json with path
+    let bad_cfg_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri("/api/config")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"application":{"name":"Gulfi","host":"127.0.0.1","port":"not_a_port","log_level":"info","open_browser":false},"database":{"path":"gulfi.db"},"embedding_provider":{"endpoint_url":"http://127.0.0.1:8080/v1/embeddings","model":"test","chunk_size":10,"concurrency":1,"base_delay_secs":1}}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_cfg_resp.status(), StatusCode::BAD_REQUEST);
+    let bad_cfg_bytes = axum::body::to_bytes(bad_cfg_resp.into_body(), usize::MAX).await.unwrap();
+    let bad_cfg_json: serde_json::Value = serde_json::from_slice(&bad_cfg_bytes).unwrap();
+    assert_eq!(bad_cfg_json["code"], "invalid_json");
+    assert_eq!(bad_cfg_json["params"]["path"], "application.port");
+
+    // 2. Invalid query parameters on GET /api/search return 400 (not 500) with structured JSON
+    let bad_search_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/search?document=docs&strategy=Fts&peso_fts=abc")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_search_resp.status(), StatusCode::BAD_REQUEST);
+    let bad_search_bytes =
+        axum::body::to_bytes(bad_search_resp.into_body(), usize::MAX).await.unwrap();
+    let bad_search_json: serde_json::Value = serde_json::from_slice(&bad_search_bytes).unwrap();
+    assert_eq!(bad_search_json["code"], "invalid_input");
+
+    // 3. Missing required query params on DELETE favorites/history return 400 (not 500)
+    let del_fav_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/docs/favorites")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_fav_resp.status(), StatusCode::BAD_REQUEST);
+
+    let del_hist_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/docs/history")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_hist_resp.status(), StatusCode::BAD_REQUEST);
+
+    // 4. Previewing a JSON file whose root is an object returns typed json_object_instead_of_array
+    let boundary = "----gulfi-json-err-boundary";
+    let body = build_multipart_body(
+        boundary,
+        &[(
+            "file",
+            Some("single.json"),
+            Some("application/json"),
+            br#"{"id": 1, "body": "hello"}"#,
+        )],
+    );
+    let preview_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/ingest/preview")
+                .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview_resp.status(), StatusCode::BAD_REQUEST);
+    let preview_bytes = axum::body::to_bytes(preview_resp.into_body(), usize::MAX).await.unwrap();
+    let preview_json: serde_json::Value = serde_json::from_slice(&preview_bytes).unwrap();
+    assert_eq!(preview_json["code"], "json_object_instead_of_array");
+    assert_eq!(preview_json["params"]["file"], "single.json");
+
+    for p in [cfg_path, db_path] {
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(format!("{}-wal", p.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", p.display()));
+    }
+}

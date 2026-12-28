@@ -76,6 +76,99 @@ pub fn format_csv_error(label: &str, delimiter: u8, err: &csv::Error) -> eyre::R
     eyre!("CSV error in '{label}' (delimiter {delim_display}){loc}: {detail}")
 }
 
+fn format_json_path_suffix(path: Option<&str>) -> String {
+    match path {
+        Some(p) if !p.is_empty() && p != "." => format!(" at '{p}'"),
+        _ => String::new(),
+    }
+}
+
+/// Structured error for JSON and JSONL/NDJSON ingestion failures, capturing file context,
+/// `serde_path_to_error` field paths, and line/column locations.
+#[derive(Debug, thiserror::Error)]
+pub enum JsonIngestError {
+    #[error(
+        "JSON input '{label}' starts with a JSON object ({{...}}) instead of an array ([{{...}}]). Wrap records in a JSON array or use .jsonl (one JSON object per line)."
+    )]
+    ObjectInsteadOfArray { label: String },
+
+    #[error("JSON input '{label}' must be an array of JSON objects ([{{...}}]): {source}")]
+    ExpectedArray {
+        label: String,
+        #[source]
+        source: serde_json::Error,
+    },
+
+    #[error("JSON input '{label}' must be an array of JSON objects")]
+    NonObjectElement { label: String },
+
+    #[error(
+        "Failed to parse JSON input '{label}'{path_suffix} (line {line}, column {column}): {source}",
+        path_suffix = format_json_path_suffix(.path.as_deref())
+    )]
+    JsonSyntax {
+        label: String,
+        path: Option<String>,
+        line: usize,
+        column: usize,
+        #[source]
+        source: serde_json::Error,
+    },
+
+    #[error(
+        "Failed to parse JSONL '{label}' line {line}{path_suffix} (column {column}): {source}",
+        path_suffix = format_json_path_suffix(.path.as_deref())
+    )]
+    JsonlSyntax {
+        label: String,
+        line: usize,
+        path: Option<String>,
+        column: usize,
+        #[source]
+        source: serde_json::Error,
+    },
+
+    #[error("JSONL input '{label}' line {line} must be a JSON object")]
+    JsonlNonObject { label: String, line: usize },
+}
+
+impl JsonIngestError {
+    pub fn from_path_error(
+        label: impl Into<String>,
+        err: serde_path_to_error::Error<serde_json::Error>,
+    ) -> Self {
+        let label = label.into();
+        let raw_path = err.path().to_string();
+        let path = (!raw_path.is_empty() && raw_path != ".").then_some(raw_path);
+        let source = err.into_inner();
+        let raw_detail = source.to_string();
+
+        if path.is_none() && raw_detail.contains("invalid type: map, expected a sequence") {
+            return Self::ObjectInsteadOfArray { label };
+        }
+        if path.is_none() && raw_detail.contains("expected a sequence") {
+            return Self::ExpectedArray { label, source };
+        }
+
+        let line = source.line();
+        let column = source.column();
+        Self::JsonSyntax { label, path, line, column, source }
+    }
+
+    pub fn from_jsonl_path_error(
+        label: impl Into<String>,
+        line: usize,
+        err: serde_path_to_error::Error<serde_json::Error>,
+    ) -> Self {
+        let label = label.into();
+        let raw_path = err.path().to_string();
+        let path = (!raw_path.is_empty() && raw_path != ".").then_some(raw_path);
+        let source = err.into_inner();
+        let column = source.column();
+        Self::JsonlSyntax { label, line, path, column, source }
+    }
+}
+
 /// Sniffs the most likely CSV delimiter (`,`, `;`, or `\t`) from the first few lines.
 pub fn sniff_csv_delimiter(sample: &[u8]) -> u8 {
     let text = String::from_utf8_lossy(sample);
@@ -487,18 +580,11 @@ pub fn inspect_inputs(inputs: &[ResolvedInput], max_sample_rows: usize) -> Resul
                 })?;
                 let mut de = serde_json::Deserializer::from_reader(reader);
                 let data: Vec<serde_json::Value> = serde_path_to_error::deserialize(&mut de)
-                    .map_err(|e| {
-                        eyre!(
-                            "Failed to parse JSON input '{}' at '{}': {}",
-                            input.label(),
-                            e.path(),
-                            e.inner()
-                        )
-                    })?;
+                    .map_err(|e| JsonIngestError::from_path_error(input.label(), e))?;
 
                 for item in data.iter().take(remaining) {
                     let obj = item.as_object().ok_or_else(|| {
-                        eyre!("JSON input '{}' must be an array of JSON objects", input.label())
+                        JsonIngestError::NonObjectElement { label: input.label() }
                     })?;
                     observe_row(&mut column_order, &mut accumulators, flatten_json_object(obj));
                     sampled_rows += 1;
@@ -520,19 +606,14 @@ pub fn inspect_inputs(inputs: &[ResolvedInput], max_sample_rows: usize) -> Resul
                     if trimmed.is_empty() {
                         continue;
                     }
-                    let val: serde_json::Value = serde_json::from_str(trimmed).map_err(|e| {
-                        eyre!(
-                            "Failed to parse JSONL '{}' line {}: {e}",
-                            input.label(),
-                            line_idx + 1
-                        )
-                    })?;
-                    let obj = val.as_object().ok_or_else(|| {
-                        eyre!(
-                            "JSONL input '{}' line {} must be a JSON object",
-                            input.label(),
-                            line_idx + 1
-                        )
+                    let mut de = serde_json::Deserializer::from_str(trimmed);
+                    let val: serde_json::Value = serde_path_to_error::deserialize(&mut de)
+                        .map_err(|e| {
+                            JsonIngestError::from_jsonl_path_error(input.label(), line_idx + 1, e)
+                        })?;
+                    let obj = val.as_object().ok_or_else(|| JsonIngestError::JsonlNonObject {
+                        label: input.label(),
+                        line: line_idx + 1,
                     })?;
                     observe_row(&mut column_order, &mut accumulators, flatten_json_object(obj));
                     sampled_rows += 1;
@@ -669,5 +750,59 @@ mod tests {
         assert!(msg.contains("line 2"), "missing line number: {msg}");
         assert!(msg.contains("column 2"), "missing column number: {msg}");
         assert!(msg.contains("UTF-8"), "missing UTF-8 hint: {msg}");
+    }
+
+    #[test]
+    fn test_json_object_instead_of_array_returns_typed_error() {
+        let input = ResolvedInput::Bytes(NamedBytes {
+            name: "single_obj.json".into(),
+            filetype: Filetype::Json,
+            data: br#"{"id": 1, "title": "Oops"}"#.to_vec(),
+        });
+        let err = inspect_inputs(&[input], 10).expect_err("expected JsonIngestError");
+        let typed = err
+            .chain()
+            .find_map(|c| c.downcast_ref::<JsonIngestError>())
+            .expect("should downcast to JsonIngestError");
+        assert!(matches!(
+            typed,
+            JsonIngestError::ObjectInsteadOfArray { label } if label == "single_obj.json"
+        ));
+    }
+
+    #[test]
+    fn test_json_syntax_error_captures_file_line_and_column() {
+        let input = ResolvedInput::Bytes(NamedBytes {
+            name: "broken.json".into(),
+            filetype: Filetype::Json,
+            data: b"[\n  {\"id\": 1,}\n]".to_vec(),
+        });
+        let err = inspect_inputs(&[input], 10).expect_err("expected JsonIngestError");
+        let typed = err
+            .chain()
+            .find_map(|c| c.downcast_ref::<JsonIngestError>())
+            .expect("should downcast to JsonIngestError");
+        assert!(matches!(
+            typed,
+            JsonIngestError::JsonSyntax { label, line: 2, .. } if label == "broken.json"
+        ));
+    }
+
+    #[test]
+    fn test_jsonl_syntax_error_captures_file_and_line() {
+        let input = ResolvedInput::Bytes(NamedBytes {
+            name: "broken.jsonl".into(),
+            filetype: Filetype::Jsonl,
+            data: b"{\"id\": 1}\n{\"id\": }\n".to_vec(),
+        });
+        let err = inspect_inputs(&[input], 10).expect_err("expected JsonIngestError");
+        let typed = err
+            .chain()
+            .find_map(|c| c.downcast_ref::<JsonIngestError>())
+            .expect("should downcast to JsonIngestError");
+        assert!(matches!(
+            typed,
+            JsonIngestError::JsonlSyntax { label, line: 2, .. } if label == "broken.jsonl"
+        ));
     }
 }

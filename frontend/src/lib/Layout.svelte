@@ -30,7 +30,7 @@ function persistClosedTabs(tabs: string[]) {
 let { children }: { children?: Snippet } = $props();
 
 const router = useRouter();
-let sidebarExpanded = $state(false);
+let sidebarExpanded = $state(true);
 let closedTabs = $state<string[]>(loadClosedTabs());
 let closedMenuOpen = $state(false);
 
@@ -111,10 +111,9 @@ function reopenAllTabs() {
 		<a
 			href="/"
 			class="brand-mark"
-			title="gulfi"
+			title="Gulfi"
 		>
-			<span class="brand-glyph">g</span>
-			<span class="brand-name">gulfi</span>
+			<span class="brand-name">Gulfi</span>
 		</a>
 		<button
 			type="button"
@@ -296,31 +295,16 @@ function reopenAllTabs() {
 .brand-mark {
 	display: inline-flex;
 	align-items: center;
-	gap: 0.5rem;
 	text-decoration: none;
 	color: var(--text-primary);
-	padding: 0.25rem 0.35rem;
+	padding: 0.25rem 0.4rem;
 	border-radius: 6px;
-}
-
-.brand-glyph {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 28px;
-	height: 28px;
-	border-radius: 7px;
-	background: #181c20;
-	color: #ffffff;
-	font-weight: 800;
-	font-size: 0.98rem;
-	letter-spacing: -0.02em;
 }
 
 .brand-name {
 	font-weight: 700;
-	font-size: 1rem;
-	letter-spacing: 0.01em;
+	font-size: 1.05rem;
+	letter-spacing: -0.01em;
 	color: var(--text-primary);
 }
 

@@ -2,7 +2,7 @@
 import { authModel, logout } from "./auth/effects";
 
 let {
-	expanded = false,
+	expanded = true,
 	currentPath = "/",
 	onNavigate,
 }: {
@@ -27,6 +27,9 @@ function isActive(path: string) {
 					title="Búsqueda"
 					onclick={() => onNavigate?.("/")}
 				>
+					{#if expanded}
+						<span class="nav-label">Búsqueda</span>
+					{/if}
 					<span class="nav-icon" aria-hidden="true">
 						<svg
 							xmlns="http://www.w3.org/2000/svg"
@@ -43,9 +46,6 @@ function isActive(path: string) {
 							<path d="m21 21-4.3-4.3" />
 						</svg>
 					</span>
-					{#if expanded}
-						<span class="nav-label">Búsqueda</span>
-					{/if}
 				</a>
 			</li>
 
@@ -57,6 +57,9 @@ function isActive(path: string) {
 					title="Cargar dataset"
 					onclick={() => onNavigate?.("/ingest")}
 				>
+					{#if expanded}
+						<span class="nav-label">Cargar</span>
+					{/if}
 					<span class="nav-icon" aria-hidden="true">
 						<svg
 							xmlns="http://www.w3.org/2000/svg"
@@ -74,9 +77,6 @@ function isActive(path: string) {
 							<line x1="12" x2="12" y1="3" y2="15" />
 						</svg>
 					</span>
-					{#if expanded}
-						<span class="nav-label">Cargar</span>
-					{/if}
 				</a>
 			</li>
 
@@ -88,6 +88,9 @@ function isActive(path: string) {
 					title="Favoritos"
 					onclick={() => onNavigate?.("/favorites")}
 				>
+					{#if expanded}
+						<span class="nav-label">Favoritos</span>
+					{/if}
 					<span class="nav-icon" aria-hidden="true">
 						<svg
 							xmlns="http://www.w3.org/2000/svg"
@@ -105,9 +108,6 @@ function isActive(path: string) {
 							/>
 						</svg>
 					</span>
-					{#if expanded}
-						<span class="nav-label">Favoritos</span>
-					{/if}
 				</a>
 			</li>
 
@@ -119,6 +119,9 @@ function isActive(path: string) {
 					title="Historial"
 					onclick={() => onNavigate?.("/history")}
 				>
+					{#if expanded}
+						<span class="nav-label">Historial</span>
+					{/if}
 					<span class="nav-icon" aria-hidden="true">
 						<svg
 							xmlns="http://www.w3.org/2000/svg"
@@ -136,9 +139,6 @@ function isActive(path: string) {
 							<path d="M12 7v5l4 2" />
 						</svg>
 					</span>
-					{#if expanded}
-						<span class="nav-label">Historial</span>
-					{/if}
 				</a>
 			</li>
 
@@ -152,6 +152,9 @@ function isActive(path: string) {
 					title="Configuración"
 					onclick={() => onNavigate?.("/config")}
 				>
+					{#if expanded}
+						<span class="nav-label">Configuración</span>
+					{/if}
 					<span class="nav-icon" aria-hidden="true">
 						<svg
 							xmlns="http://www.w3.org/2000/svg"
@@ -170,9 +173,6 @@ function isActive(path: string) {
 							<circle cx="12" cy="12" r="3" />
 						</svg>
 					</span>
-					{#if expanded}
-						<span class="nav-label">Configuración</span>
-					{/if}
 				</a>
 			</li>
 
@@ -184,6 +184,9 @@ function isActive(path: string) {
 						title="Cerrar sesión"
 						onclick={logout}
 					>
+						{#if expanded}
+							<span class="nav-label">Cerrar sesión</span>
+						{/if}
 						<span class="nav-icon" aria-hidden="true">
 							<svg
 								xmlns="http://www.w3.org/2000/svg"
@@ -201,9 +204,6 @@ function isActive(path: string) {
 								<line x1="21" x2="9" y1="12" y2="12" />
 							</svg>
 						</span>
-						{#if expanded}
-							<span class="nav-label">Cerrar sesión</span>
-						{/if}
 					</button>
 				</li>
 			{/if}
@@ -264,7 +264,7 @@ function isActive(path: string) {
 }
 
 .sidebar.expanded .nav-link {
-	justify-content: flex-start;
+	justify-content: space-between;
 	padding: 0 0.75rem;
 }
 
