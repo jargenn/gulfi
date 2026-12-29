@@ -20,10 +20,11 @@ fn main() {
     }
 
     let cc_bin = std::env::var("CC").unwrap_or_else(|_| "cc".to_owned());
-    let cc_version = first_line(&cc_bin, &["--version"]).unwrap_or_else(|| cc_bin.clone());
+    let cc_cmd = cc_bin.split_whitespace().find(|tok| *tok != "sccache").unwrap_or("cc");
+    let cc_version = first_line(cc_cmd, &["--version"]).unwrap_or_else(|| cc_bin.clone());
     println!("cargo:rustc-env=BUILD_CC={cc_version}");
 
-    let linker_version = detect_linker(&target, &cc_bin);
+    let linker_version = detect_linker(&target, cc_cmd);
     println!("cargo:rustc-env=BUILD_LINKER={linker_version}");
 }
 

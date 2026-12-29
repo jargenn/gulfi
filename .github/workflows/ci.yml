@@ -13,8 +13,201 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  cache:
-    name: Upload to binary cache
+  rust-fmt:
+    name: Rust fmt
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+  rust-lint:
+    name: Rust clippy & doc
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      CC: sccache cc
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+
+      - name: Install mold
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Configure sccache backend
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CACHE_URL: ${{ secrets.CACHE_URL }}
+        run: |
+          if [ -n "${R2_ACCESS_KEY_ID}" ] && [ -n "${R2_SECRET_ACCESS_KEY}" ] && [ -n "${CACHE_URL}" ]; then
+            case "${CACHE_URL}" in
+              http://*|https://*) endpoint="${CACHE_URL}" ;;
+              *) endpoint="https://${CACHE_URL}" ;;
+            esac
+            {
+              echo "SCCACHE_BUCKET=dev-cache"
+              echo "SCCACHE_S3_KEY_PREFIX=gulfi-sccache"
+              echo "SCCACHE_ENDPOINT=${endpoint}"
+              echo "SCCACHE_REGION=auto"
+              echo "AWS_ACCESS_KEY_ID=${R2_ACCESS_KEY_ID}"
+              echo "AWS_SECRET_ACCESS_KEY=${R2_SECRET_ACCESS_KEY}"
+            } >> "$GITHUB_ENV"
+          else
+            echo "R2 secrets unavailable (e.g. fork PR); falling back to local sccache directory."
+            echo "SCCACHE_DIR=${RUNNER_TEMP}/sccache" >> "$GITHUB_ENV"
+          fi
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-registry-
+
+      - name: Create static placeholder for CI
+        run: |
+          mkdir -p static
+          printf '<!DOCTYPE html><html><body><h1>Placeholder for CI</h1></body></html>' > static/placeholder.html
+
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+      - name: Check rustdoc
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --no-deps --locked
+
+      - name: Show sccache stats
+        if: always()
+        run: sccache --show-stats
+
+  rust-test:
+    name: Rust tests (nextest)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      CC: sccache cc
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+
+      - name: Install mold
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Configure sccache backend
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CACHE_URL: ${{ secrets.CACHE_URL }}
+        run: |
+          if [ -n "${R2_ACCESS_KEY_ID}" ] && [ -n "${R2_SECRET_ACCESS_KEY}" ] && [ -n "${CACHE_URL}" ]; then
+            case "${CACHE_URL}" in
+              http://*|https://*) endpoint="${CACHE_URL}" ;;
+              *) endpoint="https://${CACHE_URL}" ;;
+            esac
+            {
+              echo "SCCACHE_BUCKET=dev-cache"
+              echo "SCCACHE_S3_KEY_PREFIX=gulfi-sccache"
+              echo "SCCACHE_ENDPOINT=${endpoint}"
+              echo "SCCACHE_REGION=auto"
+              echo "AWS_ACCESS_KEY_ID=${R2_ACCESS_KEY_ID}"
+              echo "AWS_SECRET_ACCESS_KEY=${R2_SECRET_ACCESS_KEY}"
+            } >> "$GITHUB_ENV"
+          else
+            echo "R2 secrets unavailable (e.g. fork PR); falling back to local sccache directory."
+            echo "SCCACHE_DIR=${RUNNER_TEMP}/sccache" >> "$GITHUB_ENV"
+          fi
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-registry-
+
+      - name: Create static placeholder for CI
+        run: |
+          mkdir -p static
+          printf '<!DOCTYPE html><html><body><h1>Placeholder for CI</h1></body></html>' > static/placeholder.html
+
+      - name: Run tests (nextest)
+        run: cargo nextest run --locked --all-features --all-targets --profile ci
+
+      - name: Show sccache stats
+        if: always()
+        run: sccache --show-stats
+
+  rust-security:
+    name: Rust audit & deny
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install cargo-audit and cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-deny
+
+      - name: Run cargo audit
+        run: cargo audit
+
+      - name: Run cargo deny
+        run: cargo-deny --all-features check
+
+  nix-cache:
+    name: Upload to Nix binary cache
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -98,27 +291,18 @@ jobs:
             --to "s3://${CACHE_BUCKET}/${CACHE_NAME}?endpoint=${CACHE_URL}&region=auto&compression=zstd" \
             "${TO_UPLOAD[@]}"
 
-  checks:
-    name: Nix flake checks (tests, clippy, fmt, doc, audit, deny)
-    needs: [cache]
-    if: always() && github.event_name != 'schedule' && (needs.cache.result == 'success' || needs.cache.result == 'skipped')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@main
-        with:
-          extra-conf: |
-            extra-substituters = https://devcache.lautaroacosta.com/gulfi
-            extra-trusted-public-keys = ${{ vars.NIX_CACHE_PUBLIC_KEY }}
-
-      - name: Run flake checks
-        run: nix flake check -L --keep-going
+      - name: Verify public HTTPS Nix cache reachability
+        run: |
+          set -euo pipefail
+          OUT_PATH=$(nix path-info .#default)
+          HASH=$(basename "$OUT_PATH" | cut -d- -f1)
+          NARINFO_URL="${CACHE_PUBLIC_URL}/${CACHE_NAME}/${HASH}.narinfo"
+          echo "Verifying ${NARINFO_URL}..."
+          if ! curl -sfI "$NARINFO_URL" >/dev/null; then
+            echo "::error::Uploaded path ${OUT_PATH} is not reachable at ${NARINFO_URL}. Check R2 bucket/custom-domain mapping or prefix."
+            exit 1
+          fi
+          echo "Verified ${NARINFO_URL} is publicly reachable."
 
   ui:
     name: UI checks & tests (Vite+)

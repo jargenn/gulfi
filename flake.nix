@@ -62,7 +62,7 @@
             CARGO_BUILD_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
           };
 
-          # Release dependencies (used by package, clippy, doc)
+          # Release dependencies (used by package)
           cargoArtifacts = craneLib.buildDepsOnly (
             commonArgs
             // {
@@ -71,7 +71,7 @@
             }
           );
 
-          # Dev/test dependencies (no LTO, opt-level = 0; used by nextest)
+          # Dev/test dependencies (no LTO, opt-level = 0; used by nextest, clippy, doc)
           cargoTestArtifacts = craneLib.buildDepsOnly (
             commonArgs
             // {
@@ -136,7 +136,8 @@
             clippy = craneLib.cargoClippy (
               commonArgs
               // {
-                inherit cargoArtifacts;
+                cargoArtifacts = cargoTestArtifacts;
+                CARGO_PROFILE = "";
                 doInstallCargoArtifacts = false;
                 cargoClippyExtraArgs = "--all-targets -- --deny warnings";
               }
@@ -145,7 +146,8 @@
             doc = craneLib.cargoDoc (
               commonArgs
               // {
-                inherit cargoArtifacts;
+                cargoArtifacts = cargoTestArtifacts;
+                CARGO_PROFILE = "";
                 doInstallCargoArtifacts = false;
                 env.RUSTDOCFLAGS = "--deny warnings";
               }
@@ -190,6 +192,7 @@
                 cargo-msrv
                 cargo-outdated
                 hyperfine
+                sccache
               ]
               ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
                 pkgs.pkgsCross.musl64.stdenv.cc
