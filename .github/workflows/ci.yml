@@ -228,7 +228,7 @@ jobs:
         uses: DeterminateSystems/nix-installer-action@main
         with:
           extra-conf: |
-            extra-substituters = https://devcache.lautaroacosta.com/gulfi
+            extra-substituters = https://devcache.lautaroacosta.com/dev-cache/gulfi
             extra-trusted-public-keys = ${{ vars.NIX_CACHE_PUBLIC_KEY }}
 
       - name: Configure R2 credentials for Nix daemon
@@ -296,7 +296,7 @@ jobs:
           set -euo pipefail
           OUT_PATH=$(nix path-info .#default)
           HASH=$(basename "$OUT_PATH" | cut -d- -f1)
-          NARINFO_URL="${CACHE_PUBLIC_URL}/${CACHE_NAME}/${HASH}.narinfo"
+          NARINFO_URL="${CACHE_PUBLIC_URL}/${CACHE_BUCKET}/${CACHE_NAME}/${HASH}.narinfo"
           echo "Verifying ${NARINFO_URL}..."
           if ! curl -sfI "$NARINFO_URL" >/dev/null; then
             echo "::error::Uploaded path ${OUT_PATH} is not reachable at ${NARINFO_URL}. Check R2 bucket/custom-domain mapping or prefix."

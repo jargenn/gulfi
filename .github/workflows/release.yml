@@ -24,7 +24,7 @@ jobs:
         uses: DeterminateSystems/nix-installer-action@main
         with:
           extra-conf: |
-            extra-substituters = https://devcache.lautaroacosta.com/gulfi
+            extra-substituters = https://devcache.lautaroacosta.com/dev-cache/gulfi
             extra-trusted-public-keys = ${{ vars.NIX_CACHE_PUBLIC_KEY }}
 
       - name: Install frontend dependencies and bundle static assets
