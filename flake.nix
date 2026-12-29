@@ -47,9 +47,14 @@
           craneLib = crane.mkLib pkgs;
 
           staticFilter = path: _type: builtins.match ".*/static(/.*)?$" path != null;
+          assetsFilter = path: _type: builtins.match ".*/src/server/assets(/.*)?$" path != null;
           src = pkgs.lib.cleanSourceWith {
             src = ./.;
-            filter = path: type: (staticFilter path type) || (craneLib.filterCargoSources path type);
+            filter =
+              path: type:
+              (staticFilter path type)
+              || (assetsFilter path type)
+              || (craneLib.filterCargoSources path type);
           };
 
           commonArgs = {
